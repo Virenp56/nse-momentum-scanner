@@ -9,25 +9,6 @@ export const NSE_SCAN_TIMES = [
   "12:45", "13:00", "13:15", "13:30", "13:45"
 ];
 
-export const CRYPTO_SCAN_TIMES = [
-  "20:00",
-  "20:15",
-  "20:30",
-  "20:45",
-  "21:00",
-  "21:15",
-  "21:30",
-  "21:45",
-  "22:00",
-  "22:15",
-  "22:30",
-  "22:45",
-  "23:00",
-  "23:15",
-  "23:30",
-  "23:45"
-];
-
 const clock = () =>
   new Date().toLocaleTimeString('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -36,33 +17,8 @@ const clock = () =>
     second: '2-digit',
   });
 
-const currentIstHourMinute = () =>
-  new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date());
-
-const isWeekendIST = () => {
-  const istDate = new Date(
-    new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })
-  );
-  const day = istDate.getDay();
-  return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
-};
-
-function getActiveScanTimes(overrideMarket) {
-  if (overrideMarket === 'crypto') return CRYPTO_SCAN_TIMES;
-  if (overrideMarket === 'nse') return NSE_SCAN_TIMES;
-  
-  if (isWeekendIST()) return CRYPTO_SCAN_TIMES;
-  const current = currentIstHourMinute();
-  return current >= "18:00" ? CRYPTO_SCAN_TIMES : NSE_SCAN_TIMES;
-}
-
-function nextScan(scans, activeSchedule) {
-  return activeSchedule.find((time) => !scans.some((scan) => scan.time === time)) || 'Complete';
+function nextScan(scans) {
+  return NSE_SCAN_TIMES.find((time) => !scans.some((scan) => scan.time === time)) || 'Complete';
 }
 
 export default function App() {
@@ -74,9 +30,6 @@ export default function App() {
   const [scanStatus, setScanStatus] = useState('');
   const [error, setError] = useState('');
   const [time, setTime] = useState(clock());
-  const [activeMarket, setActiveMarket] = useState(
-    isWeekendIST() || currentIstHourMinute() >= "18:00" ? 'crypto' : 'nse'
-  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -103,19 +56,14 @@ export default function App() {
     return () => clearInterval(interval);
   }, [refresh]);
 
-  const activeSchedule = getActiveScanTimes(activeMarket);
-  const next = nextScan(day?.scans || [], activeSchedule);
+  const next = nextScan(day?.scans || []);
 
   const manualScan = async () => {
     setBusy(true);
-    setScanStatus(
-      activeMarket === 'crypto'
-        ? 'Fetching Bybit Crypto Market Data…'
-        : 'Fetching live NSE market data…'
-    );
+    setScanStatus('Fetching live NSE market data…');
     setError('');
     try {
-      await api.post('/scan', { market: activeMarket });
+      await api.post('/scan', {});
       setScanStatus('Running technical evaluation & RSI/EMA…');
       await refresh();
     } catch (e) {
@@ -167,23 +115,10 @@ export default function App() {
     <main className="app-shell">
       <header>
         <div>
-          <p className="eyebrow">{activeMarket === 'crypto' ? 'BYBIT CRYPTO MOMENTUM' : 'PERSONAL MARKET RESEARCH'}</p>
-          <h1>{activeMarket === 'crypto' ? 'Crypto Momentum ' : 'NSE Momentum '}<em>Scanner</em></h1>
+          <p className="eyebrow">PERSONAL MARKET RESEARCH</p>
+          <h1>NSE Momentum <em>Scanner</em></h1>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <button 
-            className={`chip ${activeMarket === 'nse' ? 'active' : ''}`} 
-            onClick={() => setActiveMarket('nse')}
-          >
-            NSE
-          </button>
-          <button 
-            className={`chip ${activeMarket === 'crypto' ? 'active' : ''}`} 
-            onClick={() => setActiveMarket('crypto')}
-          >
-            Crypto
-          </button>
-        
           <button className="icon-button" onClick={refresh} aria-label="Refresh">
             ↻
           </button>
@@ -232,17 +167,11 @@ export default function App() {
           recommendations={recommendations}
           time={time}
           next={next}
-          activeSchedule={activeSchedule}
-          activeMarket={activeMarket}
         />
       ) : page === 'history' ? (
-        <History 
-          scans={day?.scans || []} 
-          activeSchedule={activeSchedule} 
-          activeMarket={activeMarket}
-        />
+        <History scans={day?.scans || []} />
       ) : page === 'calc' ? (
-        <Calculator defaultMarket={activeMarket} />
+        <Calculator />
       ) : (
         <Settings
           busy={busy}
@@ -260,65 +189,45 @@ export default function App() {
   );
 }
 
-function StrategyGuide({ activeMarket }) {
+function StrategyGuide() {
   const [open, setOpen] = useState(false);
   return (
     <section className="card strategy-card">
       <div className="section-heading strategy-toggle" onClick={() => setOpen(!open)}>
         <div>
           <span className="eyebrow strategy-badge">EXECUTION PLAYBOOK</span>
-          <h2>{activeMarket === 'crypto' ? 'Crypto 15m Momentum Playbook' : 'NSE Intraday Strategy & Rules'}</h2>
+          <h2>NSE Intraday Strategy & Rules</h2>
         </div>
         <button className="collapse-btn">{open ? '▲ Hide' : '▼ View Strategy'}</button>
       </div>
 
       {open && (
         <div className="strategy-body">
-          {activeMarket === 'crypto' ? (
-            <div className="strategy-grid">
-              <div className="strategy-step highlight">
-                <span className="step-badge green">20:00 - 20:30</span>
-                <h4>1. Evening Surge</h4>
-                <p>Identify coins outperforming BTC with RSI between 55–72. Target +3.0%, SL -1.5%.</p>
-              </div>
-              <div className="strategy-step">
-                <span className="step-badge">21:00</span>
-                <h4>2. High Volume Break</h4>
-                <p>Filter tokens with 24h Volume &gt; $5M breaking above 15m EMA 9/20.</p>
-              </div>
-              <div className="strategy-step danger">
-                <span className="step-badge red">22:00</span>
-                <h4>3. Session Close</h4>
-                <p>Lock profits and trail stops. Avoid entering fresh scalps into low liquidity hours.</p>
-              </div>
+          <div className="strategy-grid">
+            <div className="strategy-step">
+              <span className="step-badge">09:45 AM</span>
+              <h4>1. Observation</h4>
+              <p>Do <b>not</b> buy immediately. Let the opening noise settle and record baseline VWAP.</p>
             </div>
-          ) : (
-            <div className="strategy-grid">
-              <div className="strategy-step">
-                <span className="step-badge">09:45 AM</span>
-                <h4>1. Observation</h4>
-                <p>Do <b>not</b> buy immediately. Let the opening noise settle and record baseline VWAP.</p>
-              </div>
-              <div className="strategy-step highlight">
-                <span className="step-badge green">10:30 AM</span>
-                <h4>2. Primary Entry</h4>
-                <p>Execute entry on Top AI picks with <b>Streak ≥ 2</b> that hold above VWAP. Target +1.0%, SL -0.5%.</p>
-              </div>
-              <div className="strategy-step danger">
-                <span className="step-badge red">13:00 / 1:00 PM</span>
-                <h4>3. Trailing & Exit</h4>
-                <p><b>No fresh entries.</b> Trail stop-loss to entry price. Close MIS positions before 3:15 PM.</p>
-              </div>
+            <div className="strategy-step highlight">
+              <span className="step-badge green">10:30 AM</span>
+              <h4>2. Primary Entry</h4>
+              <p>Execute entry on top picks with <b>Streak ≥ 2</b> that hold above VWAP. Use the Target and SL shown on each card (volatility-adjusted, 1:2 risk-reward).</p>
             </div>
-          )}
+            <div className="strategy-step danger">
+              <span className="step-badge red">13:00 / 1:00 PM</span>
+              <h4>3. Trailing & Exit</h4>
+              <p><b>No fresh entries.</b> Trail stop-loss to entry price. Close MIS positions before 3:15 PM.</p>
+            </div>
+          </div>
         </div>
       )}
     </section>
   );
 }
 
-function Dashboard({ day, recommendations, time, next, activeSchedule, activeMarket }) {
-  const scanCount = activeSchedule.filter((scheduledTime) =>
+function Dashboard({ day, recommendations, time, next }) {
+  const scanCount = NSE_SCAN_TIMES.filter((scheduledTime) =>
     day?.scans?.some((scan) => scan.time === scheduledTime)
   ).length;
 
@@ -328,15 +237,12 @@ function Dashboard({ day, recommendations, time, next, activeSchedule, activeMar
     ? recommendations.foTop3.slice(0, 3)
     : [];
 
-  const title = activeMarket === 'crypto' ? 'Top Momentum Alts' : 'F&O Top 3';
-  const tag = activeMarket === 'crypto' ? 'Momentum Leaders' : 'Zero Circuit Risk';
-
   return (
     <>
       <section className="status-grid">
         <div className="card market">
           <span className="label">MARKET STATUS</span>
-          <strong>{scanCount ? `Tracking live (${activeMarket.toUpperCase()})` : 'Waiting for session scan'}</strong>
+          <strong>{scanCount ? 'Tracking live (NSE)' : 'Waiting for session scan'}</strong>
           <span className="market-time">IST · {time}</span>
         </div>
         <div className="card market">
@@ -348,25 +254,25 @@ function Dashboard({ day, recommendations, time, next, activeSchedule, activeMar
         </div>
       </section>
 
-      <StrategyGuide activeMarket={activeMarket} />
+      <StrategyGuide />
 
       <section className="card progress">
         <div className="section-heading">
           <div>
-            <h2>{activeMarket === 'crypto' ? 'Crypto Scan Progress (8:00 - 10:00 PM)' : 'NSE Scan Progress'}</h2>
+            <h2>NSE Scan Progress</h2>
             <span>{day?.date || 'Today'}</span>
           </div>
           <b>
-            {scanCount}/{activeSchedule.length}
+            {scanCount}/{NSE_SCAN_TIMES.length}
           </b>
         </div>
         <div className="scan-steps">
-          {activeSchedule.map((time) => {
-            const scan = day?.scans?.find((item) => item.time === time);
+          {NSE_SCAN_TIMES.map((t) => {
+            const scan = day?.scans?.find((item) => item.time === t);
             return (
-              <div key={time} className={scan ? 'done' : ''}>
+              <div key={t} className={scan ? 'done' : ''}>
                 <i>{scan ? '✓' : '·'}</i>
-                <span>{time}</span>
+                <span>{t}</span>
               </div>
             );
           })}
@@ -376,17 +282,17 @@ function Dashboard({ day, recommendations, time, next, activeSchedule, activeMar
       <section className="card recommendations">
         <div className="section-heading">
           <div>
-            <h2>{title}</h2>
-            <span>{activeMarket === 'crypto' ? 'High-volume crypto momentum breakouts' : 'Filtered by Quantitative Rules'}</span>
+            <h2>F&amp;O Top 3</h2>
+            <span>Filtered by Quantitative Rules</span>
           </div>
-          <span className="tag fo-tag">{tag}</span>
+          <span className="tag fo-tag">Zero Circuit Risk</span>
         </div>
 
         <div className="recommend-grid" style={{ marginTop: '14px' }}>
           {picks.length > 0 ? (
             picks.map((item) => <Recommendation key={`rec-${item.symbol}`} item={item} />)
           ) : (
-            <Empty text={`No ${activeMarket.toUpperCase()} recommendations analyzed yet.`} />
+            <Empty text="No NSE recommendations analyzed yet." />
           )}
         </div>
       </section>
@@ -394,8 +300,8 @@ function Dashboard({ day, recommendations, time, next, activeSchedule, activeMar
   );
 }
 
-function History({ scans, activeSchedule, activeMarket }) {
-  const visibleScans = scans.filter((s) => activeSchedule.includes(s.time));
+function History({ scans }) {
+  const visibleScans = scans.filter((s) => NSE_SCAN_TIMES.includes(s.time));
   const [selectedTime, setSelectedTime] = useState(visibleScans[0]?.time || null);
 
   useEffect(() => {
@@ -409,11 +315,11 @@ function History({ scans, activeSchedule, activeMarket }) {
       <section className="card history-card">
         <div className="section-heading">
           <div>
-            <h2>{activeMarket.toUpperCase()} Scan History</h2>
+            <h2>NSE Scan History</h2>
             <span>Historical time-slot snapshots</span>
           </div>
         </div>
-        <Empty text={`No ${activeMarket.toUpperCase()} scans recorded yet today.`} />
+        <Empty text="No NSE scans recorded yet today." />
       </section>
     );
   }
@@ -430,14 +336,14 @@ function History({ scans, activeSchedule, activeMarket }) {
     <section className="card history-card">
       <div className="section-heading">
         <div>
-          <h2>{activeMarket.toUpperCase()} Scan History</h2>
+          <h2>NSE Scan History</h2>
           <span>View recommendations generated at each time slot</span>
         </div>
         <span className="history-badge">{visibleScans.length} Scans Saved</span>
       </div>
 
       <div className="time-chips-container">
-        <label className="time-chips-label">SELECT {activeMarket.toUpperCase()} TIME SLOT:</label>
+        <label className="time-chips-label">SELECT NSE TIME SLOT:</label>
         <div className="time-chips">
           {visibleScans.map((scan) => (
             <button
@@ -458,7 +364,7 @@ function History({ scans, activeSchedule, activeMarket }) {
             <div>
               <span className="label">EVALUATED TIME SLOT</span>
               <h3>
-                <b>{activeScan.time} IST</b> ({activeMarket === 'crypto' ? 'Top Momentum Alts' : 'F&O Top 3'})
+                <b>{activeScan.time} IST</b> (F&amp;O Top 3)
               </h3>
             </div>
             <span className="history-time-meta">

@@ -59,22 +59,19 @@ export function Empty({ text }) {
   return <div className="empty">{text}</div>;
 }
 
-// src/components.jsx
-
 export function Recommendation({ item }) {
   if (!item) return <Empty text="No recommendations available." />;
-  
-  const tone = item.side === 'buy' || !item.side ? 'gain' : 'loss';
-  const isCrypto = item.raw?.isCrypto || false;
-  const currency = isCrypto ? '$' : '₹';
-  
-  const entryPrice = Number(item.raw?.ltp || 0);
-  const targetPct = isCrypto ? 1.03 : 1.01;
-  const slPct = isCrypto ? 0.985 : 0.995;
 
-  const targetPrice = (entryPrice * targetPct).toFixed(entryPrice < 1 ? 4 : 2);
-  const stopLossPrice = (entryPrice * slPct).toFixed(entryPrice < 1 ? 4 : 2);
-  const displayEntry = entryPrice < 1 ? entryPrice.toFixed(4) : entryPrice.toFixed(2);
+  const tone = item.side === 'buy' || !item.side ? 'gain' : 'loss';
+
+  const entryPrice = Number(item.raw?.ltp || 0);
+  const targetPrice = Number(
+    item.trade?.targetPrice ?? entryPrice * 1.01
+  ).toFixed(2);
+  const stopLossPrice = Number(
+    item.trade?.stopLossPrice ?? entryPrice * 0.995
+  ).toFixed(2);
+  const displayEntry = entryPrice.toFixed(2);
 
   return (
     <article className="recommendation">
@@ -96,15 +93,15 @@ export function Recommendation({ item }) {
         <div className="target-levels">
           <div>
             <small>Entry</small>
-            <b>{currency}{displayEntry}</b>
+            <b>₹{displayEntry}</b>
           </div>
           <div>
             <small>Target</small>
-            <b className="pos">{currency}{targetPrice}</b>
+            <b className="pos">₹{targetPrice}</b>
           </div>
           <div>
             <small>SL</small>
-            <b className="neg">{currency}{stopLossPrice}</b>
+            <b className="neg">₹{stopLossPrice}</b>
           </div>
         </div>
       )}
