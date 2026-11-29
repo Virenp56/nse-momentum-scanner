@@ -303,7 +303,7 @@ function Dashboard({ day, recommendations, time, next }) {
 }
 
 function History({ scans }) {
-  const visibleScans = scans.filter((s) => NSE_SCAN_TIMES.includes(s.time));
+  const visibleScans = scans.filter((s) => !s.market || s.market === 'NSE');
   const [selectedTime, setSelectedTime] = useState(visibleScans[0]?.time || null);
 
   useEffect(() => {
@@ -327,6 +327,7 @@ function History({ scans }) {
   }
 
   const activeScan = visibleScans.find((s) => s.time === selectedTime) || visibleScans[visibleScans.length - 1];
+  const isScheduled = NSE_SCAN_TIMES.includes(activeScan?.time);
   const recs = activeScan?.recommendations || {};
   const picks = Array.isArray(recs.topPicks)
     ? recs.topPicks.slice(0, 3)
@@ -347,16 +348,20 @@ function History({ scans }) {
       <div className="time-chips-container">
         <label className="time-chips-label">SELECT NSE TIME SLOT:</label>
         <div className="time-chips">
-          {visibleScans.map((scan) => (
-            <button
-              key={scan.time}
-              className={`chip ${scan.time === activeScan?.time ? 'active' : ''}`}
-              onClick={() => setSelectedTime(scan.time)}
-            >
-              <span>{scan.time}</span>
-              {scan.time === activeScan?.time && <i className="chip-dot" />}
-            </button>
-          ))}
+          {visibleScans.map((scan) => {
+            const isCron = NSE_SCAN_TIMES.includes(scan.time);
+            return (
+              <button
+                key={scan.time}
+                className={`chip ${scan.time === activeScan?.time ? 'active' : ''}`}
+                onClick={() => setSelectedTime(scan.time)}
+              >
+                <span>{scan.time}</span>
+                {!isCron && <span className="manual-chip-tag">Manual</span>}
+                {scan.time === activeScan?.time && <i className="chip-dot" />}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -366,7 +371,7 @@ function History({ scans }) {
             <div>
               <span className="label">EVALUATED TIME SLOT</span>
               <h3>
-                <b>{activeScan.time} IST</b> (F&amp;O Top 3)
+                <b>{activeScan.time} IST</b> {isScheduled ? '(F&O Top 3)' : '(Manual Scan)'}
               </h3>
             </div>
             <span className="history-time-meta">
