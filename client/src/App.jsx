@@ -239,45 +239,47 @@ function Dashboard({ day, recommendations, time, next }) {
 
   return (
     <>
-      <section className="status-grid">
-        <div className="card market">
-          <span className="label">MARKET STATUS</span>
-          <strong>{scanCount ? 'Tracking live (NSE)' : 'Waiting for session scan'}</strong>
-          <span className="market-time">IST · {time}</span>
-        </div>
-        <div className="card market">
-          <span className="label">NEXT SCAN</span>
-          <strong>{next}</strong>
-          <span className="market-time">
-            {next === 'Complete' ? 'Session run complete' : 'Scheduled automatically'}
-          </span>
-        </div>
-      </section>
+      <div className="dashboard-top-row">
+        <section className="status-grid">
+          <div className="card market">
+            <span className="label">MARKET STATUS</span>
+            <strong>{scanCount ? 'Tracking live (NSE)' : 'Waiting for session scan'}</strong>
+            <span className="market-time">IST · {time}</span>
+          </div>
+          <div className="card market">
+            <span className="label">NEXT SCAN</span>
+            <strong>{next}</strong>
+            <span className="market-time">
+              {next === 'Complete' ? 'Session run complete' : 'Scheduled automatically'}
+            </span>
+          </div>
+        </section>
+
+        <section className="card progress">
+          <div className="section-heading">
+            <div>
+              <h2>NSE Scan Progress</h2>
+              <span>{day?.date || 'Today'}</span>
+            </div>
+            <b>
+              {scanCount}/{NSE_SCAN_TIMES.length}
+            </b>
+          </div>
+          <div className="scan-steps">
+            {NSE_SCAN_TIMES.map((t) => {
+              const scan = day?.scans?.find((item) => item.time === t);
+              return (
+                <div key={t} className={scan ? 'done' : ''}>
+                  <i>{scan ? '✓' : '·'}</i>
+                  <span>{t}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
 
       <StrategyGuide />
-
-      <section className="card progress">
-        <div className="section-heading">
-          <div>
-            <h2>NSE Scan Progress</h2>
-            <span>{day?.date || 'Today'}</span>
-          </div>
-          <b>
-            {scanCount}/{NSE_SCAN_TIMES.length}
-          </b>
-        </div>
-        <div className="scan-steps">
-          {NSE_SCAN_TIMES.map((t) => {
-            const scan = day?.scans?.find((item) => item.time === t);
-            return (
-              <div key={t} className={scan ? 'done' : ''}>
-                <i>{scan ? '✓' : '·'}</i>
-                <span>{t}</span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
 
       <section className="card recommendations">
         <div className="section-heading">

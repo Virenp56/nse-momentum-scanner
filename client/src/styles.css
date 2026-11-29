@@ -111,6 +111,12 @@ nav button.active {
   box-shadow: 0 15px 35px rgba(0, 0, 0, 0.12);
 }
 
+.dashboard-top-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .status-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -175,7 +181,18 @@ nav button.active {
   justify-content: space-between;
   margin-top: 18px;
   position: relative;
-  flex-wrap: wrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.scan-steps::-webkit-scrollbar {
+  height: 4px;
+}
+
+.scan-steps::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
 }
 
 .scan-steps:before {
@@ -183,8 +200,8 @@ nav button.active {
   position: absolute;
   background: #334155;
   height: 2px;
-  left: 9%;
-  right: 9%;
+  left: 20px;
+  right: 20px;
   top: 10px;
 }
 
@@ -193,8 +210,10 @@ nav button.active {
   z-index: 1;
   text-align: center;
   color: #64748b;
-  font-family: "DM Mono";
+  font-family: "DM Mono", monospace;
   font-size: 10px;
+  min-width: 44px;
+  flex-shrink: 0;
 }
 
 .scan-steps i {
@@ -343,10 +362,13 @@ nav button.active {
 }
 
 .empty {
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: 13px;
+  color: #64748b;
   text-align: center;
-  padding: 24px 8px;
+  padding: 36px 16px;
+  background: rgba(15, 23, 42, 0.4);
+  border: 1px dashed #23334d;
+  border-radius: 12px;
 }
 
 .alert {
@@ -706,19 +728,32 @@ footer {
   h1 {
     font-size: 28px;
   }
+  .dashboard-top-row {
+    display: grid;
+    grid-template-columns: 460px 1fr;
+    gap: 12px;
+    align-items: stretch;
+  }
   .status-grid {
-    grid-template-columns: repeat(2, 260px);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 0;
   }
   .market {
     min-height: 105px;
+    height: 100%;
   }
   .progress {
-    margin-top: -105px;
-    margin-left: 540px;
+    margin: 0;
     min-height: 105px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
   }
   .recommendations {
-    margin-top: 16px;
+    margin-top: 14px;
   }
 }
 /* -------------------------------------------------------------
@@ -830,15 +865,19 @@ footer {
  * INTRADAY STRATEGY GUIDE STYLES
  * ------------------------------------------------------------- */
 .strategy-card {
-  margin-top: 12px;
-  padding: 16px;
+  margin-top: 14px;
+  padding: 16px 20px;
   background: linear-gradient(145deg, #131d33, #0d1627);
   border: 1px solid #2b3d5c;
+  border-radius: 18px;
 }
 
 .strategy-toggle {
   cursor: pointer;
   user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .strategy-badge {
@@ -850,9 +889,19 @@ footer {
   background: #1e293b;
   border: 1px solid #334155;
   border-radius: 8px;
-  padding: 4px 10px;
+  padding: 6px 14px;
   font-size: 11px;
+  font-weight: 600;
   color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.collapse-btn:hover {
+  background: #253349;
+  color: #f8fafc;
+  border-color: #475569;
 }
 
 .strategy-body {
