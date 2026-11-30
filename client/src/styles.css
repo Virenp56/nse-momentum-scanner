@@ -1206,3 +1206,10 @@ footer {
   color: #64748b;
   margin: 0;
 }
+
+.breakeven-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  color: #94a3b8;
+}

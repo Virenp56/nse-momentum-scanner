@@ -65,9 +65,11 @@ export function Recommendation({ item }) {
   const tone = item.side === 'buy' || !item.side ? 'gain' : 'loss';
 
   const entryPrice = Number(item.raw?.ltp || 0);
-  const targetPrice = Number(
-    item.trade?.targetPrice ?? entryPrice * 1.01
-  ).toFixed(2);
+  // No target (trade.targetPrice null) means hold until the square-off time
+  const hasTarget = item.trade ? item.trade.targetPrice != null : true;
+  const targetPrice = hasTarget
+    ? Number(item.trade?.targetPrice ?? entryPrice * 1.01).toFixed(2)
+    : null;
   const stopLossPrice = Number(
     item.trade?.stopLossPrice ?? entryPrice * 0.995
   ).toFixed(2);
@@ -78,14 +80,15 @@ export function Recommendation({ item }) {
       <div className="recommendation-top">
         <div>
           <span className={`pill ${tone}`}>{item.signal}</span>
+          {item.pickTime && <span className="pill">{item.pickTime} pick</span>}
           <h3>{item.symbol}</h3>
           <small>
             {item.currentChange >= 0 ? '+' : ''}{item.currentChange?.toFixed(2)}%
           </small>
         </div>
         <div className={`score ${tone}`}>
-          <b>{item.confidence}</b>
-          <small>confidence</small>
+          <b>{tone === 'gain' ? 'LONG' : 'SHORT'}</b>
+          <small>{item.trade?.squareOff ? `exit by ${item.trade.squareOff}` : 'intraday'}</small>
         </div>
       </div>
 
@@ -97,7 +100,9 @@ export function Recommendation({ item }) {
           </div>
           <div>
             <small>Target</small>
-            <b className="pos">₹{targetPrice}</b>
+            <b className="pos">
+              {hasTarget ? `₹${targetPrice}` : `Hold to ${item.trade?.squareOff || '15:15'}`}
+            </b>
           </div>
           <div>
             <small>SL</small>
@@ -106,8 +111,21 @@ export function Recommendation({ item }) {
         </div>
       )}
 
+      {item.trade?.breakevenTrigger > 0 && (
+        <small className="breakeven-note">
+          Move SL to entry (₹{displayEntry}) once price hits ₹
+          {Number(item.trade.breakevenTrigger).toFixed(2)}
+        </small>
+      )}
+
+      {tone === 'loss' && (
+        <small className="breakeven-note">
+          Short sell (MIS): sell at entry, buy back at {hasTarget ? 'target, ' : ''}SL or by {item.trade?.squareOff || '15:15'}.
+        </small>
+      )}
+
       <ul>
-        {item.reasons?.slice(0, 3).map((reason) => (
+        {item.reasons?.slice(0, 4).map((reason) => (
           <li key={reason}>{reason}</li>
         ))}
       </ul>

@@ -11,21 +11,20 @@ const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
 app.use(express.json());
 
-// NSE scan times (IST)
-const scanTimes = [
-  // Morning
-  "09:45",
-  "10:00",
-  "10:15",
-  "10:30",
-  "10:45",
-  // Afternoon
-  "12:45",
-  "13:00",
-  "13:15",
-  "13:30",
-  "13:45",
-];
+import {
+  SCAN_TIMES,
+  PICK_TIMES,
+  EXCLUDE_EARLIER_PICKS,
+} from "./strategyConfig.js";
+
+const scanTimes = SCAN_TIMES;
+
+// Picks issued at the official slots (11:00, 13:00), in time order
+const slotPicks = (scans, beforeTime = "99:99") =>
+  scans
+    .filter((s) => PICK_TIMES.includes(s.time) && s.time < beforeTime)
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .flatMap((s) => s.recommendations?.topPicks || []);
 
 let scanning = false;
 
@@ -63,11 +62,18 @@ async function runScan(forcedTime) {
     day.scans.push(scanEntry);
     day.scans.sort((a, b) => a.time.localeCompare(b.time));
 
-    // Ignore any leftover non-NSE scans stored from older versions
-    const nseScans = day.scans.filter((s) => !s.market || s.market === "NSE");
-    const recs = await buildRecommendations(nseScans);
+    // Each scan is independent: decide on its own snapshot only.
+    const exclude = EXCLUDE_EARLIER_PICKS
+      ? slotPicks(day.scans, time).map((p) => p.symbol)
+      : [];
+    const recs = await buildRecommendations(scanEntry, { exclude });
+    if (PICK_TIMES.includes(time)) {
+      recs.topPicks.forEach((p) => (p.pickTime = time));
+    }
+    // Manual scans (other times) show in History but not on the dashboard
     scanEntry.recommendations = recs;
-    day.recommendations = recs;
+    // Dashboard shows today's slot picks (max 2)
+    day.recommendations = { topPicks: slotPicks(day.scans) };
 
     await saveToday(day);
     return day;

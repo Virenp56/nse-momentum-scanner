@@ -4,10 +4,10 @@ import { api } from './api';
 import { Empty, Recommendation } from './components';
 import { Calculator } from './Calculator';
 
-export const NSE_SCAN_TIMES = [
-  "09:45", "10:00", "10:15", "10:30", "10:45",
-  "12:45", "13:00", "13:15", "13:30", "13:45"
-];
+// Keep in sync with server/src/strategyConfig.js
+// One scan a day at 09:30, one pick
+export const NSE_SCAN_TIMES = ["09:30"];
+export const PICK_TIMES = NSE_SCAN_TIMES;
 
 const clock = () =>
   new Date().toLocaleTimeString('en-IN', {
@@ -204,20 +204,20 @@ function StrategyGuide() {
       {open && (
         <div className="strategy-body">
           <div className="strategy-grid">
-            <div className="strategy-step">
-              <span className="step-badge">09:45 AM</span>
-              <h4>1. Observation</h4>
-              <p>Do <b>not</b> buy immediately. Let the opening noise settle and record baseline VWAP.</p>
+            <div className="strategy-step highlight">
+              <span className="step-badge green">9:30 AM</span>
+              <h4>1. Short the opening loser</h4>
+              <p>One scan. <b>SHORT</b> the biggest F&amp;O loser that is down 3–10% (≥ ₹5 Cr traded). Enter right away: the edge is gone by 9:45.</p>
             </div>
             <div className="strategy-step highlight">
-              <span className="step-badge green">10:30 AM</span>
-              <h4>2. Primary Entry</h4>
-              <p>Execute entry on top picks with <b>Streak ≥ 2</b> that hold above VWAP. Use the Target and SL shown on each card (volatility-adjusted, 1:2 risk-reward).</p>
+              <span className="step-badge green">During the day</span>
+              <h4>2. Stop only, no target</h4>
+              <p>Stop-loss 0.75% above entry. No profit target: winners are held, not cut early.</p>
             </div>
             <div className="strategy-step danger">
-              <span className="step-badge red">13:00 / 1:00 PM</span>
-              <h4>3. Trailing & Exit</h4>
-              <p><b>No fresh entries.</b> Trail stop-loss to entry price. Close MIS positions before 3:15 PM.</p>
+              <span className="step-badge red">3:15 PM</span>
+              <h4>3. Exit</h4>
+              <p>Buy back by 3:15 PM if the stop was not hit. Days with no stock down 3–10% have no pick. Paper-trade first and check your 9:30 fill prices.</p>
             </div>
           </div>
         </div>
@@ -232,10 +232,12 @@ function Dashboard({ day, recommendations, time, next }) {
   ).length;
 
   const picks = Array.isArray(recommendations?.topPicks)
-    ? recommendations.topPicks.slice(0, 3)
-    : Array.isArray(recommendations?.foTop3)
-    ? recommendations.foTop3.slice(0, 3)
+    ? recommendations.topPicks.slice(0, PICK_TIMES.length)
     : [];
+  // Why a completed slot gave no pick (e.g. NIFTY flat)
+  const slotNotes = PICK_TIMES.map((t) => day?.scans?.find((s) => s.time === t))
+    .filter((s) => s && !(s.recommendations?.topPicks?.length) && s.recommendations?.note)
+    .map((s) => `${s.time}: ${s.recommendations.note}`);
 
   return (
     <>
@@ -284,19 +286,24 @@ function Dashboard({ day, recommendations, time, next }) {
       <section className="card recommendations">
         <div className="section-heading">
           <div>
-            <h2>F&amp;O Top 3</h2>
-            <span>Filtered by Quantitative Rules</span>
+            <h2>Today&apos;s Picks</h2>
+            <span>One short at 9:30 AM, held to 3:15 PM</span>
           </div>
-          <span className="tag fo-tag">Zero Circuit Risk</span>
+          <span className="tag fo-tag">F&amp;O · Intraday</span>
         </div>
 
         <div className="recommend-grid" style={{ marginTop: '14px' }}>
           {picks.length > 0 ? (
-            picks.map((item) => <Recommendation key={`rec-${item.symbol}`} item={item} />)
+            picks.map((item) => (
+              <Recommendation key={`rec-${item.pickTime || ''}-${item.symbol}`} item={item} />
+            ))
           ) : (
-            <Empty text="No NSE recommendations analyzed yet." />
+            <Empty text="No pick yet. The pick is issued at 9:30 AM." />
           )}
         </div>
+        {slotNotes.map((n) => (
+          <small key={n} className="breakeven-note">{n}</small>
+        ))}
       </section>
     </>
   );
@@ -327,13 +334,10 @@ function History({ scans }) {
   }
 
   const activeScan = visibleScans.find((s) => s.time === selectedTime) || visibleScans[visibleScans.length - 1];
-  const isScheduled = NSE_SCAN_TIMES.includes(activeScan?.time);
+  const isPickSlot = PICK_TIMES.includes(activeScan?.time);
   const recs = activeScan?.recommendations || {};
-  const picks = Array.isArray(recs.topPicks)
-    ? recs.topPicks.slice(0, 3)
-    : Array.isArray(recs.foTop3)
-    ? recs.foTop3.slice(0, 3)
-    : [];
+  const picks = Array.isArray(recs.topPicks) ? recs.topPicks.slice(0, 3) : [];
+  const slotLabel = isPickSlot ? '(Pick slot)' : '(Manual preview)';
 
   return (
     <section className="card history-card">
@@ -371,7 +375,7 @@ function History({ scans }) {
             <div>
               <span className="label">EVALUATED TIME SLOT</span>
               <h3>
-                <b>{activeScan.time} IST</b> {isScheduled ? '(F&O Top 3)' : '(Manual Scan)'}
+                <b>{activeScan.time} IST</b> {slotLabel}
               </h3>
             </div>
             <span className="history-time-meta">
@@ -385,7 +389,7 @@ function History({ scans }) {
                 <Recommendation key={`hist-${item.symbol}-${activeScan.time}`} item={item} />
               ))
             ) : (
-              <Empty text={`No picks analyzed for ${activeScan.time}.`} />
+              <Empty text={recs.note || `No stock passed the rules at ${activeScan.time}.`} />
             )}
           </div>
         </div>

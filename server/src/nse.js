@@ -175,3 +175,45 @@ export async function fetchChartData(symbol) {
 
   return await fetchNseApiData(url);
 }
+
+// ---------------------------------------------------------------------------
+// Upstox public intraday candles (no login). Used for the live 5-minute
+// candles because NSE's charting endpoint has been returning empty data.
+// ---------------------------------------------------------------------------
+let isinCache = { day: "", map: new Map() };
+
+async function getIsinMap() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (isinCache.day === day && isinCache.map.size) return isinCache.map;
+  const res = await fetch(
+    "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+    { headers: { "User-Agent": "Mozilla/5.0" } }
+  );
+  if (!res.ok) throw new Error(`EQUITY_L.csv HTTP ${res.status}`);
+  const map = new Map();
+  for (const line of (await res.text()).split(/\r?\n/).slice(1)) {
+    const c = line.split(",");
+    if (c[0] && c[6]) map.set(c[0].trim(), c[6].trim());
+  }
+  isinCache = { day, map };
+  return map;
+}
+
+// Returns today's CLOSED 5-minute candles [{open,high,low,close,volume}],
+// oldest first. The still-forming candle is dropped.
+export async function fetchIntraday5m(symbol) {
+  const isin = (await getIsinMap()).get(symbol);
+  if (!isin) throw new Error(`No ISIN for ${symbol}`);
+  const key = encodeURIComponent(`NSE_EQ|${isin}`);
+  const res = await fetch(
+    `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/5`,
+    { headers: { Accept: "application/json" } }
+  );
+  if (!res.ok) throw new Error(`Upstox intraday HTTP ${res.status} for ${symbol}`);
+  const json = await res.json();
+  const now = Date.now();
+  return (json?.data?.candles || [])
+    .filter(([ts]) => new Date(ts).getTime() + 5 * 60 * 1000 <= now)
+    .map(([, o, h, l, c, v]) => ({ open: o, high: h, low: l, close: c, volume: v || 0 }))
+    .reverse();
+}
