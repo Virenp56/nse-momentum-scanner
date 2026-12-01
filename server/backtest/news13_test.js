@@ -110,6 +110,17 @@ function run(r) {
 }
 
 const res = rules.map(run);
+
+// Reference rows: the live rules, evaluated at this entry time
+const REF = [
+  ["live 09:30 rule: prefer results, SL 0.75%", { side: -1, lo: 3, hi: 9.5, pref: "results", vw: false, sl: 0.75 }],
+  ["no news: biggest loser, SL 0.75%", { side: -1, lo: 3, hi: 9.5, pref: "none", vw: false, sl: 0.75 }],
+  ["results only, SL 0.75%", { side: -1, lo: 3, hi: 9.5, pref: "resultsOnly", vw: false, sl: 0.75 }],
+  ["live 13:00 rule: results only + below VWAP, SL 1.5%", { side: -1, lo: 3, hi: 9.5, pref: "resultsOnly", vw: true, sl: 1.5 }],
+];
+console.log(`
+REFERENCE (${TIME} entry):`);
+console.table(REF.map(([label, r]) => { const x = run(r); return { rule: label, "Dec22-Nov24": x.A, "Dec24-Nov26": x.B, "4y": x.total, trades: x.n, "avg%": x.avg, PF: x.PF, yrs: x.yrsPos }; }));
 const robust = res.filter((r) => r.A > 0 && r.B > 0 && r.n >= 100).sort((a, b) => Math.min(b.A, b.B) - Math.min(a.A, a.B));
 console.log(`\n${TIME} entry: ${res.length} rules tested, ${robust.length} profitable in BOTH halves with >= 100 trades`);
 console.table(robust.slice(0, 15).map((r) => ({ rule: r.rule, "Dec22-Nov24": r.A, "Dec24-Nov26": r.B, "4y": r.total, trades: r.n, "avg%": r.avg, PF: r.PF, yrs: r.yrsPos })));

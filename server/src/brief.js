@@ -6,13 +6,10 @@
 // (results today, ex-dates, F&O ban, fresh announcements, bulk/block deals)
 // because event-driven gaps were never part of the tested strategies.
 
-import fs from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
 import { fetchNseJson, fetchAllIndices } from "./nse.js";
+import { getDoc, setDoc } from "./db.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
-const DATA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "brief.json");
 const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 
 // ---- dates (IST) --------------------------------------------------------------
@@ -143,13 +140,12 @@ export async function buildBrief() {
     errors,
   };
 
-  await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
-  await fs.writeFile(DATA_FILE, JSON.stringify(brief), "utf-8");
+  await setDoc("brief", brief); // MongoDB in production, local file in development
   return brief;
 }
 
 export async function getBrief() {
-  try { return JSON.parse(await fs.readFile(DATA_FILE, "utf-8")); } catch { return null; }
+  return getDoc("brief");
 }
 
 // Latest brief, rebuilt if it is not from today.

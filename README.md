@@ -18,15 +18,24 @@ A personal-use dashboard that records NSE top gainers and losers in the first ma
 
 The API runs on port `4000`. NSE calls are made only by the server, which establishes the required NSE cookies and browser-like headers.
 
-## Scheduled scans
+## Scheduled jobs
 
-Weekdays in the `Asia/Kolkata` timezone: 09:25, 09:35, 09:45, 09:55, 10:05, 10:15, and 10:25. A time is saved once only, even if cron is triggered more than once. Final recommendations are generated after the 10:25 scan. Use **Manual scan** for testing or an ad-hoc capture.
+Weekdays, `Asia/Kolkata` time:
+
+| Time | Job |
+|---|---|
+| 08:30 | Monthly momentum + low-volatility screener (first weekday of the month only) |
+| 09:10 | Morning brief: market data, results dates, ex-dates, announcements |
+| 09:30 | Intraday pick 1: F&O loser short, results-driven stocks first |
+| 13:00 | Intraday pick 2: results-driven F&O loser short only (often none) |
+
+Rules per slot live in `server/src/strategyConfig.js`. A slot already scanned today is not repeated by the schedulers. Use **Manual scan** for ad-hoc captures.
 
 ## Deployment
 
-**Railway**: deploy the repository with root directory `server`, build command `npm install`, and start command `npm start`. Add `CLIENT_ORIGIN` as your Netlify URL and set `TZ=Asia/Kolkata`. Railway’s ephemeral filesystem means JSON data can be lost on redeploy; attach a persistent volume mounted at `/app/data` and update `server/src/storage.js` to its mount if persistence is required.
+See **[DEPLOY.md](DEPLOY.md)** for running the API on Render's free plan: MongoDB Atlas for persistent data (`MONGODB_URI`) and cron-job.org to trigger the jobs on time (`CRON_SECRET`). Without `MONGODB_URI` the server stores data in local files under `server/data/`.
 
-**Netlify**: set base directory to `client`, build command to `npm run build`, publish directory to `client/dist`, and set `VITE_API_URL=https://your-railway-url/api`.
+The client is a static Vite build: base directory `client`, build command `npm run build`, publish directory `client/dist`, and `VITE_API_URL=https://<your-api>/api`.
 
 ## Recommendation scoring
 

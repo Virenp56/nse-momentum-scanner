@@ -203,7 +203,7 @@ export default function App() {
           guide={<StrategyGuide />}
         />
       ) : page === 'history' ? (
-        <History scans={day?.scans || []} />
+        <History />
       ) : (
         <>
           <Settings
@@ -266,91 +266,65 @@ function StrategyGuide() {
   );
 }
 
-function History({ scans }) {
-  const visibleScans = scans.filter((s) => !s.market || s.market === 'NSE');
-  const [selectedTime, setSelectedTime] = useState(visibleScans[0]?.time || null);
+// Previous days' picks, kept by the server (MongoDB in production)
+function History() {
+  const [days, setDays] = useState(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(null);
 
   useEffect(() => {
-    if (visibleScans.length > 0 && !visibleScans.some((s) => s.time === selectedTime)) {
-      setSelectedTime(visibleScans[visibleScans.length - 1].time);
-    }
-  }, [visibleScans, selectedTime]);
+    api.get('/history?limit=60')
+      .then((r) => { setDays(r.data); setOpen(r.data?.[0]?.date || null); })
+      .catch((e) => setError(e.response?.data?.error || 'Could not load history.'));
+  }, []);
 
-  if (!visibleScans || visibleScans.length === 0) {
-    return (
-      <section className="card history-card">
-        <div className="section-heading">
-          <div>
-            <h2>NSE Scan History</h2>
-            <span>Historical time-slot snapshots</span>
-          </div>
-        </div>
-        <Empty text="No NSE scans recorded yet today." />
-      </section>
-    );
-  }
-
-  const activeScan = visibleScans.find((s) => s.time === selectedTime) || visibleScans[visibleScans.length - 1];
-  const isPickSlot = PICK_TIMES.includes(activeScan?.time);
-  const recs = activeScan?.recommendations || {};
-  const picks = Array.isArray(recs.topPicks) ? recs.topPicks.slice(0, 3) : [];
-  const slotLabel = isPickSlot ? '(Pick slot)' : '(Manual preview)';
+  const fmt = (v) => (v == null ? '—' : `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 
   return (
     <section className="card history-card">
       <div className="section-heading">
         <div>
-          <h2>NSE Scan History</h2>
-          <span>View recommendations generated at each time slot</span>
+          <h2>Pick history</h2>
+          <span>Every saved scan day, newest first</span>
         </div>
-        <span className="history-badge">{visibleScans.length} Scans Saved</span>
+        {days && <span className="history-badge">{days.length} days</span>}
       </div>
-
-      <div className="time-chips-container">
-        <label className="time-chips-label">SELECT NSE TIME SLOT:</label>
-        <div className="time-chips">
-          {visibleScans.map((scan) => {
-            const isCron = NSE_SCAN_TIMES.includes(scan.time);
-            return (
-              <button
-                key={scan.time}
-                className={`chip ${scan.time === activeScan?.time ? 'active' : ''}`}
-                onClick={() => setSelectedTime(scan.time)}
-              >
-                <span>{scan.time}</span>
-                {!isCron && <span className="manual-chip-tag">Manual</span>}
-                {scan.time === activeScan?.time && <i className="chip-dot" />}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {activeScan && (
-        <div className="history-details">
-          <div className="history-timestamp-bar">
-            <div>
-              <span className="label">EVALUATED TIME SLOT</span>
-              <h3>
-                <b>{activeScan.time} IST</b> {slotLabel}
-              </h3>
-            </div>
-            <span className="history-time-meta">
-              Captured: {new Date(activeScan.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-            </span>
-          </div>
-
-          <div className="recommend-grid">
-            {picks.length > 0 ? (
-              picks.map((item) => (
-                <Recommendation key={`hist-${item.symbol}-${activeScan.time}`} item={item} />
-              ))
-            ) : (
-              <Empty text={recs.note || `No stock passed the rules at ${activeScan.time}.`} />
+      {error && <div className="alert">{error}</div>}
+      {!days && !error && <div className="loading">Loading history…</div>}
+      {days && !days.length && <Empty text="No days saved yet. Picks are saved from the first scan onwards." />}
+      <div className="history-days">
+        {(days || []).map((d) => (
+          <div key={d.date} className={`history-day ${open === d.date ? 'open' : ''}`}>
+            <button className="history-day-head" onClick={() => setOpen(open === d.date ? null : d.date)}>
+              <b>{new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</b>
+              <span className="muted">
+                {d.scans.length
+                  ? d.scans.map((s) => `${s.time} ${s.picks[0]?.symbol || '—'}`).join(' · ')
+                  : 'no scans'}
+              </span>
+              <i>{open === d.date ? '▲' : '▼'}</i>
+            </button>
+            {open === d.date && (
+              <div className="history-day-body">
+                {d.scans.length ? d.scans.map((s) => (
+                  <div key={s.time} className="history-slot">
+                    <span className="label">{s.time} {NSE_SCAN_TIMES.includes(s.time) ? '' : '(manual)'}</span>
+                    {s.picks.length ? s.picks.map((p) => (
+                      <div key={p.symbol} className="mini-row">
+                        <b>{p.symbol}</b>
+                        <span className={p.side === 'sell' ? 'neg' : 'pos'}>{p.side === 'sell' ? 'SHORT' : 'BUY'}</span>
+                        <span>entry {fmt(p.entry)}</span>
+                        <span>SL {fmt(p.stopLoss)}</span>
+                        {p.newsBasis === 'results' && <span className="pill gain">results</span>}
+                      </div>
+                    )) : <small className="muted">{s.note || 'No pick.'}</small>}
+                  </div>
+                )) : <small className="muted">No scans saved for this day.</small>}
+              </div>
             )}
           </div>
-        </div>
-      )}
+        ))}
+      </div>
     </section>
   );
 }

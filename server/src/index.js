@@ -4,7 +4,9 @@ import express from "express";
 import cors from "cors";
 import cron from "node-cron";
 import { fetchGainers, fetchLosers } from "./nse.js";
-import { getToday, saveToday, clearToday } from "./storage.js";
+import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
+import { storageKind } from "./db.js";
+import crypto from "crypto";
 import { buildRecommendations } from "./recommendations.js";
 import {
   runMonthly,
@@ -61,12 +63,14 @@ async function runScan(forcedTime) {
       fetchLosers(),
     ]);
 
+    // Only the F&O lists are used; storing just those keeps each day small
+    // (MongoDB free tier is 512 MB).
     const scanEntry = {
       time,
       market: "NSE",
       timestamp: new Date().toISOString(),
-      gainers,
-      losers,
+      gainers: { FOSec: gainers?.FOSec },
+      losers: { FOSec: losers?.FOSec },
     };
 
     day.scans.push(scanEntry);
@@ -106,7 +110,26 @@ for (const time of scanTimes) {
   );
 }
 
-app.get("/api/health", (_, res) => res.json({ ok: true }));
+app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind() }));
+
+// Previous days (scans + picks), newest first
+app.get("/api/history", async (req, res, next) => {
+  try {
+    res.json(await getHistory(Math.min(Number(req.query.limit) || 30, 120)));
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/day/:date", async (req, res, next) => {
+  try {
+    const day = await getDay(req.params.date);
+    if (!day) return res.status(404).json({ error: "No data for that day" });
+    res.json(day);
+  } catch (e) {
+    next(e);
+  }
+});
 
 app.post("/api/scan", async (req, res, next) => {
   try {
@@ -202,6 +225,69 @@ app.post("/api/brief/refresh", async (_, res, next) => {
 app.post("/api/monthly/run", (_, res) => {
   if (!getMonthlyStatus().running) runMonthly().catch(console.error); // runs in background (~2-3 min)
   res.json(getMonthlyStatus());
+});
+
+// ---- External scheduler triggers (cron-job.org etc.) -------------------------
+// Free hosts (e.g. Render) sleep when idle, so the in-process cron above can
+// miss its times. An outside scheduler calls these URLs instead:
+//   GET /api/cron/<job>?key=<CRON_SECRET>
+// jobs: wake, brief, scan-0930, scan-1300, monthly
+// The request is answered at once (202) and the job runs in the background,
+// so a cold start cannot time the caller out. Jobs already done today are
+// skipped, so the in-process cron and the outside scheduler never clash.
+const CRON_SECRET = process.env.CRON_SECRET || "";
+const istNowParts = () => {
+  const d = new Date(Date.now() + 19800000);
+  return { date: d.toISOString().slice(0, 10), weekday: d.getUTCDay() };
+};
+const isWeekday = () => ![0, 6].includes(istNowParts().weekday);
+
+const scanJob = (time) => async () => {
+  if (!isWeekday()) return "skipped: weekend";
+  const day = await getToday();
+  if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
+  await runScan(time);
+  return `${time} scan done`;
+};
+
+const cronJobs = {
+  wake: async () => "awake",
+  brief: async () => {
+    if (!isWeekday()) return "skipped: weekend";
+    const b = await getBrief();
+    const builtIst = b?.builtAt ? new Date(new Date(b.builtAt).getTime() + 19800000).toISOString() : "";
+    if (b?.date === istToday() && builtIst.slice(11, 16) >= "09:05") return "skipped: today's brief already built";
+    await buildBrief();
+    return "brief built";
+  },
+  "scan-0930": scanJob("09:30"),
+  "scan-1300": scanJob("13:00"),
+  monthly: async (q) => {
+    if (q.force !== "1" && !isFirstWeekdayOfMonth()) return "skipped: not the first weekday of the month";
+    const m = await getMonthly();
+    const prevMonth = new Date(Date.now() + 19800000);
+    prevMonth.setUTCDate(0); // last day of previous month
+    if (q.force !== "1" && m.latest?.official && m.latest.month === prevMonth.toISOString().slice(0, 7)) return "skipped: this month's run already done";
+    await runMonthly();
+    return "monthly run done";
+  },
+};
+
+const sameSecret = (a, b) => {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+app.all("/api/cron/:job", (req, res) => {
+  if (!CRON_SECRET) return res.status(503).json({ error: "CRON_SECRET is not set on the server" });
+  if (!sameSecret(req.query.key || req.get("x-cron-key") || "", CRON_SECRET)) return res.status(401).json({ error: "unauthorized" });
+  const job = cronJobs[req.params.job];
+  if (!job) return res.status(404).json({ error: `unknown job; use one of: ${Object.keys(cronJobs).join(", ")}` });
+  res.status(202).json({ ok: true, job: req.params.job, accepted: new Date().toISOString() });
+  Promise.resolve()
+    .then(() => job(req.query))
+    .then((r) => console.log(`[cron] ${req.params.job}: ${r}`))
+    .catch((e) => console.error(`[cron] ${req.params.job} failed:`, e.message));
 });
 
 const port = process.env.PORT || 8080;

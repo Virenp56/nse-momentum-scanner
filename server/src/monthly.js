@@ -4,11 +4,9 @@
 // The pure rule functions at the top are shared with backtest/stocks.js, so
 // the screener ranks stocks exactly the way the backtest did.
 
-import fs from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
 import { unzipFirst } from "./zip.js";
 import { MONTHLY } from "./strategyConfig.js";
+import { getDoc, setDoc } from "./db.js";
 
 // ============================================================================
 // PURE RULES (shared with the backtest)
@@ -105,15 +103,13 @@ async function liquidUniverse(date) {
 // STORAGE + JOB STATUS
 // ============================================================================
 
-const DATA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "monthly.json");
 
+// Stored in the key-value store (MongoDB in production) under "monthly"
 async function readStore() {
-  try { return JSON.parse(await fs.readFile(DATA_FILE, "utf-8")); }
-  catch { return { latest: null, runs: [] }; }
+  return (await getDoc("monthly")) || { latest: null, runs: [] };
 }
 async function writeStore(store) {
-  await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
-  await fs.writeFile(DATA_FILE, JSON.stringify(store, null, 2), "utf-8");
+  await setDoc("monthly", store);
 }
 
 const status = { running: false, step: "", done: 0, total: 0, error: null, startedAt: null, finishedAt: null };

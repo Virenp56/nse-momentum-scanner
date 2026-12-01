@@ -1,88 +1,55 @@
-import fs from "fs/promises";
-import path from "path";
-
-const FILE_PATH = path.resolve(process.cwd(), "today.json");
+// src/storage.js
+// Day records (scans + picks), one per trading day, kept in the key-value
+// store (MongoDB in production, local files in development). Earlier days are
+// kept, so History can show previous days after restarts.
+import { getDoc, setDoc, listKeys } from "./db.js";
 
 const dateKey = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
-    new Date()
-  );
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
-// Helper to create empty structure
+const keyFor = (date) => `day:${date}`;
+
 function createEmptyDay(date = dateKey()) {
-  return {
-    date,
-    scans: [],
-    recommendations: {},
-    archived: false,
-  };
-}
-
-// Helper to read and parse the file safely
-async function readDayFile() {
-  try {
-    const raw = await fs.readFile(FILE_PATH, "utf-8");
-    return JSON.parse(raw);
-  } catch (err) {
-    if (err.code === "ENOENT") {
-      const initialDay = createEmptyDay();
-      await writeDayFile(initialDay);
-      return initialDay;
-    }
-    console.error("Error reading today.json:", err.message);
-    return createEmptyDay();
-  }
-}
-
-// Helper to atomically/safely write to file
-async function writeDayFile(data) {
-  try {
-    await fs.writeFile(FILE_PATH, JSON.stringify(data, null, 2), "utf-8");
-    return data;
-  } catch (err) {
-    console.error("Error writing today.json:", err.message);
-    throw err;
-  }
+  return { date, scans: [], recommendations: {}, archived: false };
 }
 
 export async function getToday() {
-  const todayDate = dateKey();
-  let day = await readDayFile();
-
-  // Reset file automatically if it holds data from a previous date
-  if (!day || day.date !== todayDate) {
-    day = createEmptyDay(todayDate);
-    await writeDayFile(day);
-  }
-
-  return day;
+  const date = dateKey();
+  return (await getDoc(keyFor(date))) || createEmptyDay(date);
 }
 
 export async function saveToday(data) {
-  const todayDate = dateKey();
-  const currentDay = await getToday();
-
-  const updatedDay = {
-    ...currentDay,
-    date: todayDate,
+  const date = dateKey();
+  const day = {
+    ...createEmptyDay(date),
     scans: data.scans || [],
     recommendations: data.recommendations || {},
   };
-
-  return await writeDayFile(updatedDay);
+  return setDoc(keyFor(date), day);
 }
 
 export async function clearToday() {
-  const todayDate = dateKey();
-  const resetDay = createEmptyDay(todayDate);
-  return await writeDayFile(resetDay);
+  return setDoc(keyFor(dateKey()), createEmptyDay());
 }
 
 export async function getDay(date) {
-  const day = await readDayFile();
-  return day.date === date ? day : null;
+  return getDoc(keyFor(date));
 }
 
-export async function getHistory() {
-  return [];
+// Recent days with their picks (newest first), for the History tab
+export async function getHistory(limit = 30) {
+  const keys = await listKeys("day:", limit);
+  const days = await Promise.all(keys.map((k) => getDoc(k)));
+  return days.filter(Boolean).map((d) => ({
+    date: d.date,
+    scans: (d.scans || []).map((s) => ({
+      time: s.time,
+      timestamp: s.timestamp,
+      note: s.recommendations?.note || null,
+      picks: (s.recommendations?.topPicks || []).map((p) => ({
+        symbol: p.symbol, signal: p.signal, side: p.side, entry: p.entry,
+        stopLoss: p.trade?.stopLossPrice, change: p.currentChange, newsBasis: p.newsBasis ?? null,
+      })),
+    })),
+  }));
 }
