@@ -8,7 +8,7 @@ let browserInstance = null;
 let sharedContext = null;
 let isWarmedUp = false;
 
-export async function getBrowser() {
+async function launchBrowserNow() {
   if (browserInstance && browserInstance.isConnected()) {
     return browserInstance;
   }
@@ -25,13 +25,20 @@ export async function getBrowser() {
       "--disable-gpu",
       "--disable-http2",
       "--window-size=1920,1080",
+      // keep memory low (Render free plan has 512 MB)
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--mute-audio",
+      "--renderer-process-limit=1",
+      "--js-flags=--max-old-space-size=128",
     ],
   });
 
   return browserInstance;
 }
 
-export async function getSharedContext() {
+async function createContextNow() {
   if (sharedContext) return sharedContext;
 
   const browser = await getBrowser();
@@ -57,10 +64,17 @@ export async function getSharedContext() {
   return sharedContext;
 }
 
-async function warmupSession() {
+async function warmupSessionNow() {
   if (isWarmedUp) return;
   const context = await getSharedContext();
   const page = await context.newPage();
+  // The visit only needs NSE's session cookies: skip images, fonts, media and
+  // stylesheets, which are most of the page's memory.
+  await page.route("**/*", (route) =>
+    ["image", "media", "font", "stylesheet"].includes(route.request().resourceType())
+      ? route.abort()
+      : route.continue()
+  );
 
   try {
     const res = await page.goto("https://www.nseindia.com", {
@@ -82,6 +96,31 @@ async function warmupSession() {
   } finally {
     await page.close().catch(() => {});
   }
+}
+
+// Callers that arrive while a launch / context / warm-up is already under way
+// share that same promise. Without this, the parallel gainers + losers fetch
+// of a scan launched TWO browsers and one was never closed (memory leak).
+let browserPending = null;
+let contextPending = null;
+let warmupPending = null;
+
+export async function getBrowser() {
+  if (browserInstance && browserInstance.isConnected()) return browserInstance;
+  browserPending ||= launchBrowserNow().finally(() => (browserPending = null));
+  return browserPending;
+}
+
+export async function getSharedContext() {
+  if (sharedContext) return sharedContext;
+  contextPending ||= createContextNow().finally(() => (contextPending = null));
+  return contextPending;
+}
+
+async function warmupSession() {
+  if (isWarmedUp) return;
+  warmupPending ||= warmupSessionNow().finally(() => (warmupPending = null));
+  return warmupPending;
 }
 
 function getTodayMarketOpenTimestamp() {
@@ -226,5 +265,35 @@ export async function fetchNseJson(apiUrl) {
   } catch (err) {
     if (/empty payload/.test(err.message)) return [];
     throw err;
+  }
+}
+
+
+// Close the browser between jobs so its memory is given back (it is started
+// again on the next NSE request). Safe to call when nothing is open.
+let closing = null;
+export async function closeBrowser() {
+  if (closing) return closing;
+  closing = (async () => {
+    const ctx = sharedContext, br = browserInstance;
+    sharedContext = null;
+    browserInstance = null;
+    isWarmedUp = false;
+    await ctx?.close().catch(() => {});
+    await br?.close().catch(() => {});
+  })().finally(() => (closing = null));
+  return closing;
+}
+
+// Run a job that uses NSE (browser) and close the browser when the LAST
+// running job finishes, so overlapping jobs never lose it mid-way.
+let activeJobs = 0;
+export async function withBrowserJob(fn) {
+  activeJobs++;
+  try {
+    return await fn();
+  } finally {
+    activeJobs--;
+    if (activeJobs === 0) await closeBrowser();
   }
 }

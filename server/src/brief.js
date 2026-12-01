@@ -6,7 +6,7 @@
 // (results today, ex-dates, F&O ban, fresh announcements, bulk/block deals)
 // because event-driven gaps were never part of the tested strategies.
 
-import { fetchNseJson, fetchAllIndices } from "./nse.js";
+import { fetchNseJson, fetchAllIndices, withBrowserJob } from "./nse.js";
 import { getDoc, setDoc } from "./db.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
@@ -70,21 +70,26 @@ async function safe(name, fn, errors) {
 
 // ---- build ----------------------------------------------------------------------
 export async function buildBrief() {
+  return withBrowserJob(buildBriefNow);
+}
+
+async function buildBriefNow() {
   const today = istToday();
   const lastSession = prevWeekday(today);
   const errors = [];
 
-  const [global, indices, preopen, fiidii, ban, meetings, actions, announcements, deals] = await Promise.all([
-    safe("global", async () => (await Promise.all(GLOBAL.map(([s, n]) => yahoo(s, n).catch(() => ({ name: n, symbol: s, last: null, changePct: null }))))), errors),
-    safe("indices", () => fetchAllIndices(), errors),
-    safe("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"), errors),
-    safe("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"), errors),
-    safe("ban list", () => banList(), errors),
-    safe("board meetings", () => fetchNseJson(`https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(addDays(today, 10))}`), errors),
-    safe("corporate actions", () => fetchNseJson("https://www.nseindia.com/api/corporates-corporateActions?index=equities"), errors),
-    safe("announcements", () => fetchNseJson(`https://www.nseindia.com/api/corporate-announcements?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(today)}`), errors),
-    safe("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"), errors),
-  ]);
+  // One source at a time: the NSE ones share one browser, and running them
+  // together pushed a 512 MB host (Render free plan) out of memory.
+  const global = await safe("global", async () => (await Promise.all(GLOBAL.map(([s, n]) => yahoo(s, n).catch(() => ({ name: n, symbol: s, last: null, changePct: null }))))), errors);
+  const indices = await safe("indices", () => fetchAllIndices(), errors);
+  const preopen = await safe("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"), errors);
+  const fiidii = await safe("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"), errors);
+  const ban = await safe("ban list", () => banList(), errors);
+  const meetings = await safe("board meetings", () => fetchNseJson(`https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(addDays(today, 10))}`), errors);
+  const actions = await safe("corporate actions", () => fetchNseJson("https://www.nseindia.com/api/corporates-corporateActions?index=equities"), errors);
+  const announcements = await safe("announcements", () => fetchNseJson(`https://www.nseindia.com/api/corporate-announcements?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(today)}`), errors);
+  const deals = await safe("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"), errors);
+
 
   const idx = (name) => {
     const i = (indices || []).find((x) => (x.index || "").trim() === name);

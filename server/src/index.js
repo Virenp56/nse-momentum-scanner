@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
-import { fetchGainers, fetchLosers } from "./nse.js";
+import { fetchGainers, fetchLosers, withBrowserJob } from "./nse.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
 import crypto from "crypto";
@@ -48,7 +48,12 @@ const indiaTime = () =>
     hour12: false,
   }).format(new Date());
 
+// Each scan uses the NSE browser; it is closed again afterwards (memory).
 async function runScan(forcedTime) {
+  return withBrowserJob(() => runScanNow(forcedTime));
+}
+
+async function runScanNow(forcedTime) {
   if (scanning) throw new Error("A scan is already in progress.");
   scanning = true;
   try {
