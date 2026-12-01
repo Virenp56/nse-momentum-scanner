@@ -8,3 +8,4 @@ server/backtest/cache/
 server/data/monthly.json
 server/today.json
 server/data/brief.json
+server/data/*.json
