@@ -21,7 +21,7 @@
 //
 // Usage: node --max-old-space-size=6144 backtest/stocks.js
 
-import { cached, upstoxJson, isinMap } from "./lib.js";
+import { cached, upstoxJson, isinMap, dailyParts } from "./lib.js";
 import { liquidUniverseOn } from "./pit.js";
 import { momentumAt, volatilityAt, comboRank } from "../src/monthly.js";
 
@@ -34,9 +34,9 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 async function daily(key, name) {
   const today = ymd(new Date(Date.now() + 19800000));
   const out = [];
-  for (const [from, to] of [["2008-01-01", "2016-12-31"], ["2017-01-01", today]]) {
+  for (const [from, to, suffix] of dailyParts(today)) {
     const url = `https://api.upstox.com/v3/historical-candle/${encodeURIComponent(key)}/days/1/${to}/${from}`;
-    const j = await cached(`sdi_${name}_${from}_${to === today ? to : "x"}`, () => upstoxJson(url)).catch(() => null);
+    const j = await cached(`sdi_${name}_${suffix === "2008-01-01" ? "2008-01-01_x" : suffix}`, () => upstoxJson(url)).catch(() => null);
     for (const [ts, o, h, l, c] of j?.data?.candles || []) out.push([ts.slice(0, 10), o, h, l, c]);
   }
   return out.sort((a, b) => a[0].localeCompare(b[0]));

@@ -7,3 +7,4 @@ server/backtest/results/
 server/backtest/cache/
 server/data/monthly.json
 server/today.json
+server/data/brief.json

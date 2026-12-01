@@ -4,10 +4,12 @@ import { api } from './api';
 import { Empty, Recommendation } from './components';
 import { Calculator } from './Calculator';
 import { Monthly } from './Monthly';
+import { Brief } from './Brief';
+import { Today } from './Today';
 
 // Keep in sync with server/src/strategyConfig.js
-// One scan a day at 09:30, one pick
-export const NSE_SCAN_TIMES = ["09:30"];
+// Two scans a day, one F&O pick each (09:30 and 13:00)
+export const NSE_SCAN_TIMES = ["09:30", "13:00"];
 export const PICK_TIMES = NSE_SCAN_TIMES;
 
 const clock = () =>
@@ -18,14 +20,41 @@ const clock = () =>
     second: '2-digit',
   });
 
-function nextScan(scans) {
-  return NSE_SCAN_TIMES.find((time) => !scans.some((scan) => scan.time === time)) || 'Complete';
+// Five tabs: a top bar on wide screens, a bottom bar on phones
+const TABS = [
+  { id: 'home', label: 'Today', icon: 'M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10' },
+  { id: 'brief', label: 'Brief', icon: 'M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4M12 8a4 4 0 100 8 4 4 0 000-8z' },
+  { id: 'monthly', label: 'Monthly', icon: 'M4 5h16v15H4zM4 9h16M8 3v4M16 3v4' },
+  { id: 'history', label: 'History', icon: 'M3 12a9 9 0 109-9 9 9 0 00-7 3.3M3 4v4h4M12 7v5l3 2' },
+  { id: 'more', label: 'More', icon: 'M5 12h.01M12 12h.01M19 12h.01' },
+];
+
+function TabIcon({ d }) {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+function savedPage() {
+  try {
+    const p = localStorage.getItem('page');
+    return TABS.some((t) => t.id === p) ? p : 'home';
+  } catch {
+    return 'home';
+  }
 }
 
 export default function App() {
   const [day, setDay] = useState(null);
   const [recommendations, setRecommendations] = useState({});
-  const [page, setPage] = useState('home');
+  const [page, setPageState] = useState(savedPage);
+  const setPage = (p) => {
+    setPageState(p);
+    try { localStorage.setItem('page', p); } catch { /* ignore */ }
+    window.scrollTo(0, 0);
+  };
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
@@ -56,8 +85,6 @@ export default function App() {
     }, 1000);
     return () => clearInterval(interval);
   }, [refresh]);
-
-  const next = nextScan(day?.scans || []);
 
   const manualScan = async () => {
     setBusy(true);
@@ -119,29 +146,26 @@ export default function App() {
           <p className="eyebrow">PERSONAL MARKET RESEARCH</p>
           <h1>NSE Momentum <em>Scanner</em></h1>
         </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <button className="icon-button" onClick={refresh} aria-label="Refresh">
-            ↻
-          </button>
-        </div>
+        <button className="icon-button" onClick={refresh} aria-label="Refresh">
+          ↻
+        </button>
       </header>
 
-      <nav>
-        <button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}>
-          Dashboard
-        </button>
-        <button className={page === 'monthly' ? 'active' : ''} onClick={() => setPage('monthly')}>
-          Monthly
-        </button>
-        <button className={page === 'history' ? 'active' : ''} onClick={() => setPage('history')}>
-          History
-        </button>
-        <button className={page === 'calc' ? 'active' : ''} onClick={() => setPage('calc')}>
-          Calculator
-        </button>
-        <button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}>
-          Settings
-        </button>
+      <nav className="top-nav">
+        {TABS.map((t) => (
+          <button key={t.id} className={page === t.id ? 'active' : ''} onClick={() => setPage(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      <nav className="bottom-nav" aria-label="Main">
+        {TABS.map((t) => (
+          <button key={t.id} className={page === t.id ? 'active' : ''} onClick={() => setPage(t.id)} aria-current={page === t.id ? 'page' : undefined}>
+            <TabIcon d={t.icon} />
+            <span>{t.label}</span>
+          </button>
+        ))}
       </nav>
 
       {busy && (
@@ -163,33 +187,38 @@ export default function App() {
         </div>
       )}
 
-      {page === 'monthly' ? (
+      {page === 'brief' ? (
+        <Brief />
+      ) : page === 'monthly' ? (
         <Monthly />
       ) : loading ? (
         <div className="loading">Loading market workspace…</div>
       ) : page === 'home' ? (
-        <Dashboard
+        <Today
           day={day}
           recommendations={recommendations}
           time={time}
-          next={next}
+          scanTimes={NSE_SCAN_TIMES}
+          onOpenBrief={() => setPage('brief')}
+          guide={<StrategyGuide />}
         />
       ) : page === 'history' ? (
         <History scans={day?.scans || []} />
-      ) : page === 'calc' ? (
-        <Calculator />
       ) : (
-        <Settings
-          busy={busy}
-          manualScan={manualScan}
-          analyse={analyse}
-          exportJson={exportJson}
-          clear={clear}
-        />
+        <>
+          <Settings
+            busy={busy}
+            manualScan={manualScan}
+            analyse={analyse}
+            exportJson={exportJson}
+            clear={clear}
+          />
+          <Calculator />
+        </>
       )}
 
       <footer>
-        Confidence reflects observed momentum from collected scans — it is not a prediction or trading advice.
+        For personal research and paper trading. Backtest results are not a guarantee and this is not investment advice.
       </footer>
     </main>
   );
@@ -211,107 +240,29 @@ function StrategyGuide() {
         <div className="strategy-body">
           <div className="strategy-grid">
             <div className="strategy-step highlight">
-              <span className="step-badge green">9:30 AM</span>
-              <h4>1. Short the opening loser</h4>
-              <p>One scan. <b>SHORT</b> the biggest F&amp;O loser that is down 3–10% (≥ ₹5 Cr traded). Enter right away: the edge is gone by 9:45.</p>
+              <span className="step-badge green">9:10 → 9:30 AM</span>
+              <h4>1. News, then the opening loser</h4>
+              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (≥ ₹5 Cr traded), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. Enter right away: the edge is gone by 9:45.</p>
+            </div>
+            <div className="strategy-step highlight">
+              <span className="step-badge green">1:00 PM</span>
+              <h4>2. Results-driven afternoon short</h4>
+              <p>Second, independent pick: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% <b>whose results came out today or yesterday</b> and that trades below VWAP. Stop 1.5%, hold to 3:15 PM. No such stock means no 1 PM pick.</p>
             </div>
             <div className="strategy-step highlight">
               <span className="step-badge green">During the day</span>
-              <h4>2. Stop only, no target</h4>
-              <p>Stop-loss 0.75% above entry. No profit target: winners are held, not cut early.</p>
+              <h4>3. Stop only, no target</h4>
+              <p>Stop-loss above entry (0.75% at 9:30, 1.5% at 1 PM). No profit target: winners are held, not cut early.</p>
             </div>
             <div className="strategy-step danger">
               <span className="step-badge red">3:15 PM</span>
-              <h4>3. Exit</h4>
-              <p>Buy back by 3:15 PM if the stop was not hit. Days with no stock down 3–10% have no pick. Paper-trade first and check your 9:30 fill prices.</p>
+              <h4>4. Exit</h4>
+              <p>Buy back by 3:15 PM if the stop was not hit. Days with no stock down 3–9.5% have no pick. Paper-trade first and check your 9:30 fill prices.</p>
             </div>
           </div>
         </div>
       )}
     </section>
-  );
-}
-
-function Dashboard({ day, recommendations, time, next }) {
-  const scanCount = NSE_SCAN_TIMES.filter((scheduledTime) =>
-    day?.scans?.some((scan) => scan.time === scheduledTime)
-  ).length;
-
-  const picks = Array.isArray(recommendations?.topPicks)
-    ? recommendations.topPicks.slice(0, PICK_TIMES.length)
-    : [];
-  // Why a completed slot gave no pick (e.g. NIFTY flat)
-  const slotNotes = PICK_TIMES.map((t) => day?.scans?.find((s) => s.time === t))
-    .filter((s) => s && !(s.recommendations?.topPicks?.length) && s.recommendations?.note)
-    .map((s) => `${s.time}: ${s.recommendations.note}`);
-
-  return (
-    <>
-      <div className="dashboard-top-row">
-        <section className="status-grid">
-          <div className="card market">
-            <span className="label">MARKET STATUS</span>
-            <strong>{scanCount ? 'Tracking live (NSE)' : 'Waiting for session scan'}</strong>
-            <span className="market-time">IST · {time}</span>
-          </div>
-          <div className="card market">
-            <span className="label">NEXT SCAN</span>
-            <strong>{next}</strong>
-            <span className="market-time">
-              {next === 'Complete' ? 'Session run complete' : 'Scheduled automatically'}
-            </span>
-          </div>
-        </section>
-
-        <section className="card progress">
-          <div className="section-heading">
-            <div>
-              <h2>NSE Scan Progress</h2>
-              <span>{day?.date || 'Today'}</span>
-            </div>
-            <b>
-              {scanCount}/{NSE_SCAN_TIMES.length}
-            </b>
-          </div>
-          <div className="scan-steps">
-            {NSE_SCAN_TIMES.map((t) => {
-              const scan = day?.scans?.find((item) => item.time === t);
-              return (
-                <div key={t} className={scan ? 'done' : ''}>
-                  <i>{scan ? '✓' : '·'}</i>
-                  <span>{t}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      <StrategyGuide />
-
-      <section className="card recommendations">
-        <div className="section-heading">
-          <div>
-            <h2>Today&apos;s Picks</h2>
-            <span>One short at 9:30 AM, held to 3:15 PM</span>
-          </div>
-          <span className="tag fo-tag">F&amp;O · Intraday</span>
-        </div>
-
-        <div className="recommend-grid" style={{ marginTop: '14px' }}>
-          {picks.length > 0 ? (
-            picks.map((item) => (
-              <Recommendation key={`rec-${item.pickTime || ''}-${item.symbol}`} item={item} />
-            ))
-          ) : (
-            <Empty text="No pick yet. The pick is issued at 9:30 AM." />
-          )}
-        </div>
-        {slotNotes.map((n) => (
-          <small key={n} className="breakeven-note">{n}</small>
-        ))}
-      </section>
-    </>
   );
 }
 

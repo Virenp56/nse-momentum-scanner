@@ -1,0 +1,184 @@
+// src/brief.js
+// Morning brief: market context + company events, gathered before the day's
+// picks. No AI: only structured exchange / market data and raw headlines.
+//
+// The brief does NOT change any recommendation. It adds risk FLAGS to picks
+// (results today, ex-dates, F&O ban, fresh announcements, bulk/block deals)
+// because event-driven gaps were never part of the tested strategies.
+
+import fs from "fs/promises";
+import path from "path";
+import { fileURLToPath } from "url";
+import { fetchNseJson, fetchAllIndices } from "./nse.js";
+
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+const DATA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "brief.json");
+const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+
+// ---- dates (IST) --------------------------------------------------------------
+const istNow = () => new Date(Date.now() + 19800000); // shifted: use getUTC* for IST fields
+const ymd = (d) => d.toISOString().slice(0, 10);
+export const istToday = () => ymd(istNow());
+const ddmmyyyy = (isoDate) => isoDate.split("-").reverse().join("-");
+const addDays = (isoDate, n) => { const d = new Date(isoDate + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
+// "01-Dec-2026" or "01-Dec-2026 21:32:45" -> "2026-12-01" (+ time)
+function nseDate(s) {
+  const m = String(s || "").match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})(?:\s+(\d{2}:\d{2}))?/);
+  if (!m || MON[m[2]] === undefined) return null;
+  const iso = `${m[3]}-${String(MON[m[2]] + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return { date: iso, time: m[4] || null };
+}
+// Previous weekday before `isoDate` (exchange holidays not modelled)
+function prevWeekday(isoDate) {
+  let d = addDays(isoDate, -1);
+  while ([0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay())) d = addDays(d, -1);
+  return d;
+}
+
+// ---- sources --------------------------------------------------------------------
+async function yahoo(symbol, name) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
+  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  if (!res.ok) throw new Error(`Yahoo ${symbol} HTTP ${res.status}`);
+  const r = (await res.json())?.chart?.result?.[0];
+  const closes = (r?.indicators?.quote?.[0]?.close || []).filter((c) => c != null);
+  const last = r?.meta?.regularMarketPrice ?? closes.at(-1);
+  const prev = closes.length >= 2 ? closes.at(-2) : null;
+  return {
+    name, symbol, last,
+    changePct: prev ? Math.round(((last - prev) / prev) * 10000) / 100 : null,
+    asOf: r?.meta?.regularMarketTime ? new Date(r.meta.regularMarketTime * 1000).toISOString() : null,
+  };
+}
+
+const GLOBAL = [
+  ["^GSPC", "S&P 500"], ["^IXIC", "Nasdaq"], ["^DJI", "Dow Jones"],
+  ["^N225", "Nikkei 225"], ["^HSI", "Hang Seng"], ["BZ=F", "Brent crude"], ["USDINR=X", "USD/INR"],
+];
+
+async function banList() {
+  const res = await fetch("https://nsearchives.nseindia.com/content/fo/fo_secban.csv", { headers: { "User-Agent": UA } });
+  if (!res.ok) throw new Error(`ban list HTTP ${res.status}`);
+  const lines = (await res.text()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // header: "Securities in Ban For Trade Date 02-DEC-2026:" (month in capitals)
+  const m = lines[0]?.match(/(\d{2})-([A-Za-z]{3})-(\d{4})/);
+  const forDate = m ? nseDate(`${m[1]}-${m[2][0].toUpperCase()}${m[2].slice(1).toLowerCase()}-${m[3]}`)?.date : null;
+  return { forDate, symbols: lines.slice(1).map((l) => l.split(",")[1]?.trim()).filter(Boolean) };
+}
+
+// Run a source; keep going if it fails, but record the failure.
+async function safe(name, fn, errors) {
+  try { return await fn(); } catch (e) { errors.push(`${name}: ${e.message.slice(0, 120)}`); return null; }
+}
+
+// ---- build ----------------------------------------------------------------------
+export async function buildBrief() {
+  const today = istToday();
+  const lastSession = prevWeekday(today);
+  const errors = [];
+
+  const [global, indices, preopen, fiidii, ban, meetings, actions, announcements, deals] = await Promise.all([
+    safe("global", async () => (await Promise.all(GLOBAL.map(([s, n]) => yahoo(s, n).catch(() => ({ name: n, symbol: s, last: null, changePct: null }))))), errors),
+    safe("indices", () => fetchAllIndices(), errors),
+    safe("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"), errors),
+    safe("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"), errors),
+    safe("ban list", () => banList(), errors),
+    safe("board meetings", () => fetchNseJson(`https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(addDays(today, 10))}`), errors),
+    safe("corporate actions", () => fetchNseJson("https://www.nseindia.com/api/corporates-corporateActions?index=equities"), errors),
+    safe("announcements", () => fetchNseJson(`https://www.nseindia.com/api/corporate-announcements?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(today)}`), errors),
+    safe("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"), errors),
+  ]);
+
+  const idx = (name) => {
+    const i = (indices || []).find((x) => (x.index || "").trim() === name);
+    return i ? { name, last: Number(i.last), changePct: Number(i.percentChange), previousClose: Number(i.previousClose) } : null;
+  };
+
+  // Pre-open (09:00-09:08): only meaningful when stamped today
+  const preRows = (preopen?.data || []).map((r) => r.metadata).filter(Boolean)
+    .map((m) => ({ symbol: m.symbol, price: m.lastPrice, changePct: m.pChange }));
+  const preStamp = nseDate(preopen?.timestamp)?.date || null;
+  const preSorted = [...preRows].sort((a, b) => b.changePct - a.changePct);
+
+  const brief = {
+    builtAt: new Date().toISOString(),
+    date: today,
+    lastSession,
+    global: global || [],
+    india: [idx("NIFTY 50"), idx("NIFTY BANK"), idx("INDIA VIX")].filter(Boolean),
+    preopen: {
+      date: preStamp,
+      isToday: preStamp === today,
+      topGainers: preSorted.slice(0, 5),
+      topLosers: preSorted.slice(-5).reverse(),
+    },
+    fiiDii: (Array.isArray(fiidii) ? fiidii : []).map((r) => ({
+      category: r.category, date: nseDate(r.date)?.date || r.date,
+      buyCr: Number(r.buyValue), sellCr: Number(r.sellValue), netCr: Number(r.netValue),
+    })),
+    ban: ban || { forDate: null, symbols: [] },
+    meetings: (Array.isArray(meetings) ? meetings : []).map((m) => ({
+      symbol: m.bm_symbol, date: nseDate(m.bm_date)?.date, purpose: m.bm_purpose,
+      desc: (m.bm_desc || "").slice(0, 220),
+      results: /financial results|results/i.test(`${m.bm_purpose} ${m.bm_desc}`),
+    })).filter((m) => m.symbol && m.date),
+    actions: (Array.isArray(actions) ? actions : []).map((a) => ({
+      symbol: a.symbol, exDate: nseDate(a.exDate)?.date, subject: a.subject,
+    })).filter((a) => a.symbol && a.exDate && a.exDate >= today && a.exDate <= addDays(today, 10)),
+    announcements: (Array.isArray(announcements) ? announcements : []).map((a) => {
+      const when = nseDate(a.an_dt);
+      return {
+        symbol: a.symbol, date: when?.date, time: when?.time,
+        subject: a.desc, text: (a.attchmntText || "").slice(0, 240), link: a.attchmntFile || null,
+      };
+    }).filter((a) => a.symbol && a.date && (a.date > lastSession || (a.date === lastSession && (a.time || "00:00") >= "15:30"))),
+    deals: [
+      ...(deals?.BULK_DEALS_DATA || []).map((d) => ({ type: "Bulk", ...d })),
+      ...(deals?.BLOCK_DEALS_DATA || []).map((d) => ({ type: "Block", ...d })),
+    ].map((d) => ({
+      type: d.type, symbol: d.symbol, side: d.buySell, client: d.clientName,
+      qty: Number(d.qty), price: Number(d.watp), valueCr: Math.round((Number(d.qty) * Number(d.watp)) / 1e5) / 100,
+      date: nseDate(d.date)?.date || d.date,
+    })),
+    errors,
+  };
+
+  await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
+  await fs.writeFile(DATA_FILE, JSON.stringify(brief), "utf-8");
+  return brief;
+}
+
+export async function getBrief() {
+  try { return JSON.parse(await fs.readFile(DATA_FILE, "utf-8")); } catch { return null; }
+}
+
+// Latest brief, rebuilt if it is not from today.
+export async function getTodaysBrief() {
+  const b = await getBrief();
+  if (b && b.date === istToday()) return b;
+  try { return await buildBrief(); } catch (e) { console.error("Brief build failed:", e.message); return b; }
+}
+
+// ---- risk flags -----------------------------------------------------------------
+// level: "high" (event today / cannot trade normally), "medium" (event soon /
+// fresh news), "info" (context). horizonDays: how far ahead to look.
+export function flagsFor(symbol, brief, { horizonDays = 0 } = {}) {
+  if (!brief || !symbol) return [];
+  const today = brief.date, until = addDays(today, horizonDays);
+  const flags = [];
+  for (const m of brief.meetings || []) {
+    if (m.symbol !== symbol || m.date < today || m.date > until) continue;
+    const what = m.results ? "Results / board meeting" : "Board meeting";
+    flags.push({ level: m.date === today ? "high" : "medium", text: m.date === today ? `${what} today` : `${what} on ${m.date}` });
+  }
+  for (const a of brief.actions || []) {
+    if (a.symbol !== symbol || a.exDate > until) continue;
+    flags.push({ level: a.exDate === today ? "high" : "medium", text: `Ex-date ${a.exDate === today ? "today" : a.exDate}: ${a.subject}` });
+  }
+  if ((brief.ban?.symbols || []).includes(symbol)) flags.push({ level: "high", text: "In F&O ban period" });
+  const news = (brief.announcements || []).filter((a) => a.symbol === symbol);
+  if (news.length) flags.push({ level: "medium", text: `${news.length} new announcement${news.length > 1 ? "s" : ""}: ${news[0].subject}`, link: news[0].link });
+  const deals = (brief.deals || []).filter((d) => d.symbol === symbol);
+  if (deals.length) flags.push({ level: "info", text: `${deals[0].type} deal: ${deals[0].side} ₹${deals[0].valueCr} Cr by ${deals[0].client}` });
+  return flags;
+}

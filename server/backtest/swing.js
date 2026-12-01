@@ -16,7 +16,7 @@
 // Usage: node --max-old-space-size=4096 backtest/swing.js [today]
 //
 
-import { cached, fnoSymbols, isinMap, upstoxJson } from "./lib.js";
+import { cached, fnoSymbols, isinMap, upstoxJson, dailyParts } from "./lib.js";
 import { pointInTimeFno } from "./pit.js";
 
 const SIDE_COST = 0.0015;
@@ -27,14 +27,11 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 // ------------------------------------------------------------------- data --
 async function dailySeries(name, key) {
   const today = ymd(new Date(Date.now() + 19800000));
-  const parts = [["2008-01-01", "2016-12-31"], ["2017-01-01", today]];
   const out = [];
-  for (const [from, to] of parts) {
+  for (const [from, to, suffix] of dailyParts(today)) {
     const k = encodeURIComponent(key);
     const url = `https://api.upstox.com/v3/historical-candle/${k}/days/1/${to}/${from}`;
-    const json = to === today
-      ? await cached(`swd_${name}_${from}_${to}`, () => upstoxJson(url))
-      : await cached(`swd_${name}_${from}`, () => upstoxJson(url));
+    const json = await cached(`swd_${name}_${suffix}`, () => upstoxJson(url));
     for (const [ts, o, h, l, c] of json?.data?.candles || []) out.push([ts.slice(0, 10), o, h, l, c]);
   }
   out.sort((a, b) => a[0].localeCompare(b[0]));

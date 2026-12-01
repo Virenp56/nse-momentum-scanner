@@ -124,11 +124,36 @@ export function Recommendation({ item }) {
         </small>
       )}
 
+      <Flags flags={item.flags} />
+
       <ul>
         {item.reasons?.slice(0, 4).map((reason) => (
           <li key={reason}>{reason}</li>
         ))}
       </ul>
     </article>
+  );
+}
+
+// Event-risk flags from the morning brief (results today, ex-dates, F&O ban,
+// fresh announcements, bulk/block deals). They warn; they don't change picks.
+export function Flags({ flags, compact = false }) {
+  if (!Array.isArray(flags) || flags.length === 0) return null;
+  return (
+    <div className={`flags ${compact ? 'compact' : ''}`}>
+      {flags.map((f, i) => {
+        const chip = (
+          <span className={`flag ${f.level}`} title={f.text}>
+            {f.level === 'high' ? '⚠ ' : f.level === 'medium' ? '● ' : 'ℹ '}
+            {f.text}
+          </span>
+        );
+        return f.link ? (
+          <a key={i} href={f.link} target="_blank" rel="noreferrer" className="flag-link">{chip}</a>
+        ) : (
+          <span key={i}>{chip}</span>
+        );
+      })}
+    </div>
   );
 }

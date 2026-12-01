@@ -2,7 +2,7 @@
 // Monthly "Momentum + Low-Volatility" screener page (paper trading / research).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { Empty } from './components';
+import { Empty, Flags } from './components';
 
 const inr = (v, digits = 0) =>
   `₹${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: digits, minimumFractionDigits: digits })}`;
@@ -204,7 +204,10 @@ export function Monthly() {
                   {rows.map((r) => (
                     <tr key={r.symbol}>
                       <td className="muted">{r.rank}</td>
-                      <td><b>{r.symbol}</b></td>
+                      <td>
+                        <b>{r.symbol}</b>
+                        <Flags flags={r.flags} compact />
+                      </td>
                       <td className="num">{inr(r.close, 2)}</td>
                       <td className={`num ${r.momentumPct >= 0 ? 'pos' : 'neg'}`}>
                         {r.momentumPct >= 0 ? '+' : ''}{r.momentumPct}%
@@ -218,6 +221,31 @@ export function Monthly() {
                 </tbody>
               </table>
             </div>
+            {/* Phones: one card per stock instead of a wide table */}
+            <div className="pick-cards">
+              {rows.map((r) => (
+                <div className="pick-card" key={r.symbol}>
+                  <div className="pick-card-top">
+                    <span className="muted">#{r.rank}</span>
+                    <b>{r.symbol}</b>
+                    <span className={`pill ${r.action === 'BUY' ? 'gain' : r.action === 'KEEP' ? 'keep' : ''}`}>{r.action}</span>
+                  </div>
+                  <div className="pick-card-stats">
+                    <span>Close<b>{inr(r.close, 2)}</b></span>
+                    <span>12 months<b className={r.momentumPct >= 0 ? 'pos' : 'neg'}>{r.momentumPct >= 0 ? '+' : ''}{r.momentumPct}%</b></span>
+                    <span>Volatility<b>{r.volatilityPct}%</b></span>
+                    <span>Qty<b>{r.qty || '—'}</b></span>
+                    <span>Amount<b>{r.qty ? inr(r.cost) : 'price > slot'}</b></span>
+                  </div>
+                  <Flags flags={r.flags} />
+                </div>
+              ))}
+            </div>
+            {data?.flagsFrom && (
+              <small className="breakeven-note">
+                Event flags for the next 7 days from the {data.flagsFrom.date} morning brief. They warn only; picks follow the tested rules.
+              </small>
+            )}
             <div className="monthly-totals">
               <span>Per stock: <b>{inr(slot)}</b></span>
               <span>Invested: <b>{inr(invested)}</b></span>

@@ -73,7 +73,7 @@ h1 em {
   background: #334155;
 }
 
-nav {
+.top-nav {
   display: flex;
   gap: 5px;
   background: #182337;
@@ -81,20 +81,28 @@ nav {
   border: 1px solid #25334a;
   border-radius: 14px;
   margin-bottom: 18px;
+  /* six tabs do not fit a phone: scroll sideways instead of overflowing */
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-nav button {
-  flex: 1;
+.top-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.top-nav button {
+  flex: 1 0 auto;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   border-radius: 9px;
-  padding: 9px 4px;
+  padding: 9px 8px;
   color: #94a3b8;
   font-weight: 700;
   font-size: 12px;
 }
 
-nav button.active {
+.top-nav button.active {
   background: #3b82f6;
   color: #fff;
   box-shadow: 0 3px 10px #0f172a;
@@ -1426,4 +1434,504 @@ footer {
 .monthly-rules ol {
   padding-left: 18px;
   margin: 10px 0;
+}
+
+/* ---------------- Risk flags + Morning brief ---------------- */
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.flags.compact {
+  margin-top: 4px;
+  max-width: 260px;
+}
+
+.flag {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1.3;
+  border-radius: 8px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+}
+
+.flags.compact .flag {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flag.high {
+  background: #450a0a;
+  border-color: #7f1d1d;
+  color: #fecaca;
+}
+
+.flag.medium {
+  background: #422006;
+  border-color: #78350f;
+  color: #fde68a;
+}
+
+.flag.info {
+  background: #0c1e3d;
+  border-color: #1e3a8a;
+  color: #bfdbfe;
+}
+
+.flag-link {
+  text-decoration: none;
+}
+
+.alert.soft {
+  background: #422006;
+  border-color: #78350f;
+  color: #fde68a;
+  margin-top: 10px;
+}
+
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: #0f172a;
+  border: 1px solid #293a54;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.tile b {
+  font-family: "DM Mono", monospace;
+  font-size: 15px;
+}
+
+.tile small {
+  font-size: 11px;
+  font-family: "DM Mono", monospace;
+}
+
+.brief .pos {
+  color: #86efac;
+}
+
+.brief .neg {
+  color: #fda4af;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.mini-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid #1e2b40;
+}
+
+.mini-row span {
+  font-family: "DM Mono", monospace;
+}
+
+.monthly-table tr.watched {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.monthly-table .pill {
+  margin-left: 6px;
+}
+
+.news-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.news-controls input {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 7px 9px;
+  color: #f8fafc;
+  font-size: 12px;
+  min-width: 0;
+  width: 180px;
+}
+
+.news-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.news-item {
+  background: #0f172a;
+  border: 1px solid #293a54;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.news-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.news-meta a {
+  color: #60a5fa;
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.news-item p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------- Mobile-first layout ---------------- */
+.bottom-nav {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .app-shell {
+    padding: 14px 12px calc(84px + env(safe-area-inset-bottom));
+  }
+
+  header {
+    margin-bottom: 12px;
+  }
+
+  h1 {
+    font-size: 20px;
+  }
+
+  .top-nav {
+    display: none;
+  }
+
+  .bottom-nav {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid #25334a;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  }
+
+  .bottom-nav button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 6px 0;
+    min-height: 52px;
+    border-radius: 12px;
+  }
+
+  .bottom-nav button.active {
+    color: #60a5fa;
+    background: rgba(59, 130, 246, 0.12);
+  }
+
+  .card {
+    border-radius: 16px;
+  }
+
+  /* inputs >= 16px stop iOS from zooming in on focus */
+  input {
+    font-size: 16px !important;
+  }
+}
+
+/* ---------------- Today screen ---------------- */
+.today {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.today > * {
+  min-width: 0;
+}
+
+.today .card {
+  padding: 16px;
+}
+
+.status-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 10px 14px !important;
+}
+
+.status-strip .strip-right {
+  margin-left: auto;
+  color: #cbd5e1;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+}
+
+.dot-status {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.dot-status.on {
+  background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18);
+}
+
+.trade-card.short {
+  border-color: #7f1d1d;
+}
+
+.trade-card.long {
+  border-color: #166534;
+}
+
+.trade-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.trade-head .pill {
+  margin-right: 6px;
+}
+
+.trade-symbol {
+  font-size: 28px !important;
+  letter-spacing: -0.03em;
+  margin: 8px 0 2px !important;
+}
+
+.trade-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.trade-time .label {
+  margin: 0;
+}
+
+.trade-time b {
+  font-family: "DM Mono", monospace;
+  font-size: 18px;
+}
+
+.today .pos,
+.trade-card .pos {
+  color: #86efac;
+}
+
+.today .neg,
+.trade-card .neg {
+  color: #fda4af;
+}
+
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.level-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #0f172a;
+  border: 1px solid #293a54;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.level-grid small {
+  font-size: 10px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.level-grid b {
+  font-family: "DM Mono", monospace;
+  font-size: 15px;
+}
+
+.sizing {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sizing label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  min-width: 0; /* let the grid shrink below the input's natural width */
+}
+
+.sizing input {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 10px;
+  color: #f8fafc;
+  font-family: "DM Mono", monospace;
+  font-size: 14px;
+  min-width: 0;
+  width: 100%;
+}
+
+.sizing-out {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.sizing-out b {
+  font-family: "DM Mono", monospace;
+  font-size: 15px;
+  color: #f8fafc;
+}
+
+.steps {
+  margin: 14px 0 6px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #e2e8f0;
+}
+
+.link-button {
+  background: transparent;
+  border: 0;
+  color: #60a5fa;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 0;
+}
+
+.why-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.6;
+}
+
+.tile-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+.paper-note {
+  font-size: 11px;
+  color: #64748b;
+  text-align: center;
+  margin: 4px 0 0;
+}
+
+/* ---------------- Monthly picks as cards on phones ---------------- */
+.pick-cards {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .monthly-picks .table-wrap {
+    display: none;
+  }
+
+  .pick-cards {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .pick-card {
+    background: #0f172a;
+    border: 1px solid #293a54;
+    border-radius: 12px;
+    padding: 12px;
+  }
+
+  .pick-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pick-card-top b {
+    font-size: 15px;
+  }
+
+  .pick-card-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+
+  .pick-card-stats span b {
+    display: block;
+    font-family: "DM Mono", monospace;
+    font-size: 13px;
+    color: #f8fafc;
+  }
+
+  .monthly .section-heading .capital-input {
+    width: 100%;
+  }
+
+  .monthly .capital-input input {
+    flex: 1;
+  }
 }

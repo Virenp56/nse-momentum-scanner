@@ -217,3 +217,14 @@ export async function fetchIntraday5m(symbol) {
     .map(([, o, h, l, c, v]) => ({ open: o, high: h, low: l, close: c, volume: v || 0 }))
     .reverse();
 }
+
+// Generic NSE JSON fetch through the shared browser session (used by the
+// morning brief). Unlike fetchNseApiData, an empty list is a valid answer.
+export async function fetchNseJson(apiUrl) {
+  try {
+    return await fetchNseApiData(apiUrl);
+  } catch (err) {
+    if (/empty payload/.test(err.message)) return [];
+    throw err;
+  }
+}

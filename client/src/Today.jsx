@@ -1,0 +1,205 @@
+// src/Today.jsx
+// Mobile-first "Today" screen: the 09:30 trade as an action plan, with
+// position size for your capital, news / event flags and a market snapshot.
+import { useEffect, useState } from 'react';
+import { api } from './api';
+import { Empty, Flags } from './components';
+
+const inr = (v, d = 2) =>
+  `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+const pct = (v) => (v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`);
+
+function readNum(key, fallback) {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return v > 0 ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function saveNum(key, v) {
+  try { localStorage.setItem(key, String(v)); } catch { /* ignore */ }
+}
+
+// IST market phase for the status strip
+function marketPhase() {
+  const now = new Date(Date.now() + 19800000);
+  const wd = now.getUTCDay();
+  const m = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (wd === 0 || wd === 6) return { label: 'Market closed (weekend)', open: false };
+  if (m < 9 * 60) return { label: 'Pre-market', open: false };
+  if (m < 9 * 60 + 15) return { label: 'Pre-open session', open: false };
+  if (m < 15 * 60 + 30) return { label: 'Market open', open: true };
+  return { label: 'Market closed', open: false };
+}
+
+function TradePlan({ pick }) {
+  const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
+  const [leverage, setLeverage] = useState(() => readNum('intradayLeverage', 5));
+  const [showWhy, setShowWhy] = useState(false);
+  const isShort = pick.side === 'sell';
+  const entry = Number(pick.entry || pick.raw?.ltp || 0);
+  const stop = Number(pick.trade?.stopLossPrice || 0);
+  const target = pick.trade?.targetPrice;
+  const qty = entry > 0 ? Math.floor((capital * leverage) / entry) : 0;
+  const riskRs = qty * Math.abs(stop - entry);
+  const exitBy = pick.trade?.squareOff || '15:15';
+  // A results meeting is the REASON for a results-driven pick, not a warning
+  const isResultsFlag = (f) => /^Results/.test(f.text);
+  const high = (pick.flags || []).some((f) => f.level === 'high' && !(pick.newsBasis === 'results' && isResultsFlag(f)));
+  const at = pick.pickTime ? pick.pickTime.replace(/^0/, '') : '9:30';
+
+  return (
+    <section className={`card trade-card ${isShort ? 'short' : 'long'}`}>
+      <div className="trade-head">
+        <div>
+          <span className={`pill ${isShort ? 'loss' : 'gain'}`}>{isShort ? 'SHORT · INTRADAY' : 'BUY · INTRADAY'}</span>
+          {pick.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
+          {pick.newsBasis === 'normal' && <span className="pill">No results stock today</span>}
+          <h2 className="trade-symbol">{pick.symbol}</h2>
+          <span className={pick.currentChange >= 0 ? 'pos' : 'neg'}>{pct(pick.currentChange)} today</span>
+        </div>
+        <div className="trade-time">
+          <span className="label">PICK</span>
+          <b>{pick.pickTime || '09:30'}</b>
+        </div>
+      </div>
+
+      {high && (
+        <div className="alert soft">⚠ Event today on this stock. Read the warnings below before trading.</div>
+      )}
+      <Flags flags={pick.flags} />
+
+      <div className="level-grid">
+        <div><small>Entry ≈</small><b>{inr(entry)}</b></div>
+        <div><small>Stop-loss</small><b className="neg">{inr(stop)}</b></div>
+        <div><small>{target ? 'Target' : 'Exit by'}</small><b>{target ? inr(target) : exitBy}</b></div>
+      </div>
+
+      <div className="sizing">
+        <label>
+          <span>Capital ₹</span>
+          <input inputMode="numeric" value={capital || ''} aria-label="Capital in rupees"
+            onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9]/g, '')) || 0; setCapital(v); saveNum('intradayCapital', v); }} />
+        </label>
+        <label>
+          <span>Leverage ×</span>
+          <input inputMode="decimal" value={leverage || ''} aria-label="Leverage"
+            onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, '')) || 0; setLeverage(v); saveNum('intradayLeverage', v); }} />
+        </label>
+        <div className="sizing-out">
+          <span><b>{qty}</b> shares</span>
+          <span>≈ {inr(qty * entry, 0)} position</span>
+          <span className="neg">Risk if stopped: {inr(riskRs, 0)}</span>
+        </div>
+      </div>
+
+      <ol className="steps">
+        <li><b>{isShort ? 'Sell' : 'Buy'} {qty || '—'} {pick.symbol}</b> as intraday (MIS) at market, right at {at}.</li>
+        <li>Place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
+        <li>{target ? <>Book profit at <b>{inr(target)}</b>, or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
+      </ol>
+
+      <button className="link-button" onClick={() => setShowWhy(!showWhy)}>
+        {showWhy ? '▲ Hide why this stock' : '▼ Why this stock'}
+      </button>
+      {showWhy && (
+        <ul className="why-list">
+          {(pick.reasons || []).map((r) => <li key={r}>{r}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function MarketSnapshot({ onOpenBrief }) {
+  const [brief, setBrief] = useState(null);
+  useEffect(() => {
+    api.get('/brief').then((r) => setBrief(r.data?.brief || null)).catch(() => setBrief(null));
+  }, []);
+  if (!brief) return null;
+  const find = (arr, name) => (arr || []).find((x) => x.name === name);
+  const tiles = [
+    find(brief.india, 'NIFTY 50'),
+    find(brief.india, 'INDIA VIX'),
+    find(brief.global, 'S&P 500'),
+    find(brief.global, 'Nasdaq'),
+  ].filter(Boolean);
+  const fii = (brief.fiiDii || []).find((r) => /FII|FPI/i.test(r.category));
+  return (
+    <section className="card">
+      <div className="section-heading">
+        <div>
+          <h2>Market snapshot</h2>
+          <span>From the {brief.date} morning brief</span>
+        </div>
+        <button className="link-button" onClick={onOpenBrief}>Full brief ›</button>
+      </div>
+      <div className="tile-grid compact">
+        {tiles.map((t) => (
+          <div className="tile" key={t.name}>
+            <span className="label">{t.name}</span>
+            <b>{Number(t.last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>
+            <small className={t.changePct >= 0 ? 'pos' : 'neg'}>{pct(t.changePct)}</small>
+          </div>
+        ))}
+        {fii && (
+          <div className="tile">
+            <span className="label">FII net</span>
+            <b className={fii.netCr >= 0 ? 'pos' : 'neg'}>₹{Math.round(fii.netCr).toLocaleString('en-IN')} Cr</b>
+            <small>{fii.date}</small>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// What each scan slot does (keep in sync with SLOT_STRATEGIES on the server)
+const SLOT_INFO = {
+  '09:30': { title: 'Morning pick', sub: 'After the morning brief: results-driven F&O loser first, else the biggest loser' },
+  '13:00': { title: 'Afternoon pick', sub: 'Only F&O losers with results today or yesterday, below VWAP; many days have none' },
+};
+const fmtSlot = (t) => {
+  const [h, m] = t.split(':').map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
+export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guide }) {
+  const phase = marketPhase();
+  const picks = Array.isArray(recommendations?.topPicks) ? recommendations.topPicks : [];
+
+  return (
+    <div className="today">
+      <div className="status-strip card">
+        <span className={`dot-status ${phase.open ? 'on' : ''}`} />
+        <b>{phase.label}</b>
+        <span className="muted">IST {time}</span>
+        <span className="strip-right">
+          {scanTimes.map((t) => `${t} ${day?.scans?.some((s) => s.time === t) ? '✓' : '·'}`).join('  ')}
+        </span>
+      </div>
+
+      {scanTimes.map((t) => {
+        const scan = day?.scans?.find((s) => s.time === t);
+        const slotPicks = picks.filter((p) => p.pickTime === t);
+        const info = SLOT_INFO[t] || { title: `${t} pick`, sub: '' };
+        if (slotPicks.length) return slotPicks.map((p) => <TradePlan key={`${t}-${p.symbol}`} pick={p} />);
+        return (
+          <section className="card slot-card" key={t}>
+            <div className="section-heading">
+              <div><h2>{info.title} · {fmtSlot(t)}</h2><span>{info.sub}</span></div>
+            </div>
+            <Empty text={scan ? scan.recommendations?.note || 'No stock qualified today.' : `Appears here at ${fmtSlot(t)} on trading days.`} />
+          </section>
+        );
+      })}
+
+      <MarketSnapshot onOpenBrief={onOpenBrief} />
+      {guide}
+      <p className="paper-note">
+        Backtests on F&amp;O stocks, Dec 2022–Nov 2026: 9:30 pick +65% over 827 trades (~0.08% per trade); 1 PM pick +35% over 274 trades (~0.13% per trade). Both hold to 3:15 PM. Paper-trade first. Not investment advice.
+      </p>
+    </div>
+  );
+}

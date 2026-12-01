@@ -18,6 +18,7 @@ import {
   fetchIntraday5m,
 } from "./nse.js";
 import { STRATEGY } from "./strategyConfig.js";
+import { getTodaysBrief } from "./brief.js";
 
 // ============================================================================
 // SMALL HELPERS
@@ -166,6 +167,33 @@ export function tradeLevels(entry, side, cfg = STRATEGY) {
 // Rank: larger move in the trade direction first.
 export const rankKey = (f, side) => side * f.pChange;
 
+// News factors (tested in backtest/news_test.js, Dec 2022 - Nov 2026):
+// results-driven losers carry the edge, ex-date drops are mechanical.
+// events: { results: Set (results/board meeting today or last session),
+//           exDate: Set (ex-date today) } from the morning brief.
+export function newsEvents(brief) {
+  if (!brief) return null;
+  const days = new Set([brief.date, brief.lastSession]);
+  return {
+    results: new Set((brief.meetings || []).filter((m) => m.results && days.has(m.date)).map((m) => m.symbol)),
+    exDate: new Set((brief.actions || []).filter((a) => a.exDate === brief.date).map((a) => a.symbol)),
+  };
+}
+
+// Reorders ranked candidates: drop ex-date-today stocks, then put
+// results-driven ones first (keeping the biggest-move order inside each group).
+export function orderWithNews(ranked, events, cfg = STRATEGY) {
+  if (!events || !cfg.news) return { ordered: ranked, skipped: [] };
+  const skipped = cfg.news.skipExDateToday ? ranked.filter((c) => events.exDate.has(c.symbol)).map((c) => c.symbol) : [];
+  const pool = ranked.filter((c) => !skipped.includes(c.symbol));
+  if (cfg.news.resultsOnly) return { ordered: pool.filter((c) => events.results.has(c.symbol)), skipped };
+  if (!cfg.news.preferResults) return { ordered: pool, skipped };
+  return {
+    ordered: [...pool.filter((c) => events.results.has(c.symbol)), ...pool.filter((c) => !events.results.has(c.symbol))],
+    skipped,
+  };
+}
+
 // ============================================================================
 // LIVE EVALUATION
 // ============================================================================
@@ -209,8 +237,8 @@ async function liveFeatures(cand) {
 
 // scan: { gainers, losers } payloads from ONE scan (scans are independent).
 // options.exclude: symbols not to pick again (only when EXCLUDE_EARLIER_PICKS)
-export async function buildRecommendations(scan, { exclude = [] } = {}) {
-  const cfg = STRATEGY;
+// cfg: the rules for this scan slot (SLOT_STRATEGIES in strategyConfig.js)
+export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY } = {}) {
   try {
     const indices = await fetchAllIndices().catch(() => []);
     const niftyRow = (indices || []).find(
@@ -233,29 +261,47 @@ export async function buildRecommendations(scan, { exclude = [] } = {}) {
     // ranked by the size of the move in the trade direction.
     const list = parseVariationList(side > 0 ? scan.gainers : scan.losers);
     const excluded = new Set(exclude);
-    const ranked = list
+    const inBand = list
       .filter((c) => !excluded.has(c.symbol))
       .filter((c) => side * c.pChange >= cfg.minMovePct && side * c.pChange <= cfg.maxMovePct)
-      .sort((a, b) => side * b.pChange - side * a.pChange)
-      .slice(0, cfg.maxCandidates);
+      .sort((a, b) => side * b.pChange - side * a.pChange);
+
+    // News factors from the morning brief: results-driven movers first,
+    // ex-date-today stocks dropped. Then check candidates in that order.
+    const events = cfg.news ? newsEvents(await getTodaysBrief().catch(() => null)) : null;
+    const { ordered, skipped } = orderWithNews(inBand, events, cfg);
+    const ranked = ordered.slice(0, cfg.maxCandidates);
 
     const feats = await mapLimit(ranked, 3, (c) => liveFeatures(c));
+    const order = new Map(ranked.map((c, i) => [c.symbol, i]));
     const passing = feats
       .filter(Boolean)
       .filter((f) => checkRules(f, side, cfg) === null)
-      .sort((a, b) => rankKey(b, side) - rankKey(a, side));
+      .sort((a, b) => order.get(a.symbol) - order.get(b.symbol));
 
     const f = passing[0];
+    const resultsDriven = !!events?.results.has(f?.symbol);
     if (!f) {
       return {
         topPicks: [],
         niftyPChange,
-        note: `${niftyText}: no ${side > 0 ? "gainer" : "loser"} passed the rules`,
+        note: cfg.news?.resultsOnly
+          ? events
+            ? `No results-driven F&O ${side > 0 ? "gainer" : "loser"} qualified (this slot only trades stocks with results today or last session)`
+            : "Morning brief unavailable: this results-only slot cannot pick"
+          : `${niftyText}: no ${side > 0 ? "gainer" : "loser"} passed the rules`,
       };
     }
 
     const reasons = [
-      `${side > 0 ? "Biggest F&O gainer" : "Biggest F&O loser"} in the ${cfg.minMovePct}-${cfg.maxMovePct}% band: ${f.pChange >= 0 ? "+" : ""}${f.pChange.toFixed(2)}% today`,
+      events
+        ? resultsDriven
+          ? cfg.news?.resultsOnly
+            ? "Results-driven drop below VWAP: results/board meeting today or last session (this slot trades only these)"
+            : "Results-driven drop: results/board meeting today or last session (the strongest case in 4-year tests)"
+          : "No results-driven loser today: normal pick (weaker case in tests)"
+        : "Morning brief unavailable: news factors not applied",
+      `${side > 0 ? "Biggest F&O gainer" : "Biggest F&O loser"} in the ${cfg.minMovePct}-${cfg.maxMovePct}% band${resultsDriven ? " among results stocks" : ""}: ${f.pChange >= 0 ? "+" : ""}${f.pChange.toFixed(2)}% today`,
       cfg.direction === "with-nifty"
         ? `${niftyText}: trading with the market`
         : `${niftyText} (no market filter)`,
@@ -266,6 +312,7 @@ export async function buildRecommendations(scan, { exclude = [] } = {}) {
     ];
     if (cfg.requireEmaTrend)
       reasons.splice(3, 0, `5m trend aligned (EMA9 ${side > 0 ? ">" : "<"} EMA20)`);
+    if (skipped.length) reasons.push(`Skipped (ex-date today): ${skipped.join(", ")}`);
 
     return {
       niftyPChange,
@@ -273,6 +320,9 @@ export async function buildRecommendations(scan, { exclude = [] } = {}) {
         {
           symbol: f.symbol,
           side: side > 0 ? "buy" : "sell",
+          // "results" = results-driven pick, "normal" = no results stock today,
+          // null = brief unavailable (news factors not applied)
+          newsBasis: events ? (resultsDriven ? "results" : "normal") : null,
           signal: side > 0 ? "BUY" : "SELL (SHORT)",
           currentChange: f.pChange,
           reasons,

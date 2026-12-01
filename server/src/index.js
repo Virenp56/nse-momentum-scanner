@@ -13,6 +13,7 @@ import {
   isFirstWeekdayOfMonth,
 } from "./monthly.js";
 import { MONTHLY } from "./strategyConfig.js";
+import { buildBrief, getBrief, getTodaysBrief, flagsFor, istToday } from "./brief.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
@@ -22,6 +23,8 @@ import {
   SCAN_TIMES,
   PICK_TIMES,
   EXCLUDE_EARLIER_PICKS,
+  SLOT_STRATEGIES,
+  STRATEGY,
 } from "./strategyConfig.js";
 
 const scanTimes = SCAN_TIMES;
@@ -73,10 +76,14 @@ async function runScan(forcedTime) {
     const exclude = EXCLUDE_EARLIER_PICKS
       ? slotPicks(day.scans, time).map((p) => p.symbol)
       : [];
-    const recs = await buildRecommendations(scanEntry, { exclude });
+    const recs = await buildRecommendations(scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY });
     if (PICK_TIMES.includes(time)) {
       recs.topPicks.forEach((p) => (p.pickTime = time));
     }
+    // Risk flags from the morning brief (events today). Flags only warn:
+    // the tested rules are not changed.
+    const brief = await getTodaysBrief().catch(() => null);
+    recs.topPicks.forEach((p) => (p.flags = flagsFor(p.symbol, brief, { horizonDays: 0 })));
     // Manual scans (other times) show in History but not on the dashboard
     scanEntry.recommendations = recs;
     // Dashboard shows today's slot picks (max 2)
@@ -151,7 +158,42 @@ app.delete("/api/today", async (_, res, next) => {
 
 app.get("/api/monthly", async (_, res, next) => {
   try {
-    res.json(await getMonthly());
+    const data = await getMonthly();
+    // Event flags for the coming week from the latest brief (results,
+    // ex-dates, ban list, fresh announcements). Picks themselves unchanged.
+    const brief = await getBrief();
+    if (data.latest?.picks) {
+      data.latest.picks = data.latest.picks.map((p) => ({ ...p, flags: flagsFor(p.symbol, brief, { horizonDays: 7 }) }));
+      data.flagsFrom = brief ? { date: brief.date, builtAt: brief.builtAt } : null;
+    }
+    res.json(data);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- Morning brief ------------------------------------------------------------
+// Built at 09:10 IST on weekdays (after the 09:00-09:08 pre-open), before the
+// 09:30 scan; can be refreshed from the UI.
+cron.schedule("10 9 * * 1-5", () => buildBrief().catch((e) => console.error("Brief failed:", e.message)), {
+  timezone: "Asia/Kolkata",
+});
+
+let briefBuilding = null;
+app.get("/api/brief", async (_, res, next) => {
+  try {
+    const brief = await getBrief();
+    res.json({ brief, stale: !brief || brief.date !== istToday(), building: !!briefBuilding });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/brief/refresh", async (_, res, next) => {
+  try {
+    briefBuilding ||= buildBrief().finally(() => (briefBuilding = null));
+    const brief = await briefBuilding;
+    res.json({ brief, stale: false, building: false });
   } catch (e) {
     next(e);
   }

@@ -108,17 +108,15 @@ export async function upstoxJson(url) {
 
 const ymd = (d) => d.toISOString().slice(0, 10);
 
-// Month-sized [from, to] date chunks covering [start, end]
-function monthChunks(start, end) {
+// Calendar months overlapping [start, end] as [firstDay, lastDay, "YYYY-MM"].
+// Cache keys use the calendar month, so a new date never invalidates past data.
+export function calendarMonths(start, end) {
   const out = [];
-  let cur = new Date(start);
-  while (cur <= end) {
-    const to = new Date(cur);
-    to.setUTCMonth(to.getUTCMonth() + 1);
-    to.setUTCDate(to.getUTCDate() - 1);
-    out.push([ymd(cur), ymd(to < end ? to : end)]);
-    cur = new Date(to);
-    cur.setUTCDate(cur.getUTCDate() + 1);
+  let y = start.getUTCFullYear(), m = start.getUTCMonth();
+  while (Date.UTC(y, m, 1) <= end.getTime()) {
+    const first = new Date(Date.UTC(y, m, 1)), last = new Date(Date.UTC(y, m + 1, 0));
+    out.push([ymd(first), ymd(last), ymd(first).slice(0, 7)]);
+    if (++m === 12) { m = 0; y++; }
   }
   return out;
 }
@@ -136,18 +134,18 @@ async function upstoxSeries(name, instrumentKey, start, end) {
     }
   };
 
-  // Past months never change, so cache them; always refetch the current month.
-  // A rejected chunk (HTTP 400, e.g. just over Upstox's 1-month limit) is
+    // A rejected chunk (HTTP 400, e.g. just over Upstox's 1-month limit) is
   // split in half and retried. Failures are never cached.
-  const fetchChunk = async (from, to, cacheKey) => {
+  const fetchChunk = async (from, to, baseKey) => {
+    // Recent periods can still change: cache them only for today
+    // (same-day reruns are free); past periods are cached for good.
     const recent = to >= ymd(new Date(Date.now() - 3 * 86400000));
-    if (!recent) {
-      const hit = await readCache(cacheKey);
-      if (hit) return hit.data?.candles || [];
-    }
+    const cacheKey = recent ? `${baseKey}_asof_${ymd(new Date(Date.now() + 19800000))}` : baseKey;
+    const hit = await readCache(cacheKey);
+    if (hit) return hit.data?.candles || [];
     const json = await upstoxJson(`https://api.upstox.com/v3/historical-candle/${key}/minutes/5/${to}/${from}`);
     if (json) {
-      if (!recent) await writeCache(cacheKey, json);
+      await writeCache(cacheKey, json);
       return json.data?.candles || [];
     }
     if (from >= to) return [];
@@ -156,15 +154,18 @@ async function upstoxSeries(name, instrumentKey, start, end) {
     const mid = ymd(midDate);
     const next = new Date(midDate); next.setUTCDate(next.getUTCDate() + 1);
     return [
-      ...(await fetchChunk(from, mid, `ux5_${name}_${from}_${mid}`)),
-      ...(await fetchChunk(ymd(next), to, `ux5_${name}_${ymd(next)}_${to}`)),
+      ...(await fetchChunk(from, mid, `ux5m_${name}_${from}_${mid}`)),
+      ...(await fetchChunk(ymd(next), to, `ux5m_${name}_${ymd(next)}_${to}`)),
     ];
   };
 
-  for (const [from, to] of monthChunks(start, end)) {
-    const candles = await fetchChunk(from, to, `ux5_${name}_${from}`);
+  const today = ymd(new Date(Date.now() + 19800000));
+  const lo = ymd(start), hi = ymd(end);
+  for (const [first, last, month] of calendarMonths(start, end)) {
+    // whole calendar month (cached once it is in the past), then trim to [start, end]
+    const candles = await fetchChunk(first, last < today ? last : today, `ux5m_${name}_${month}`);
     parse(candles, (d, b) => {
-      if (b.t < 555 || b.t >= 930) return;
+      if (d < lo || d > hi || b.t < 555 || b.t >= 930) return;
       if (!bars.has(d)) bars.set(d, []);
       bars.get(d).push(b);
     });
@@ -173,9 +174,15 @@ async function upstoxSeries(name, instrumentKey, start, end) {
 
   const dStart = new Date(start);
   dStart.setUTCDate(dStart.getUTCDate() - 10); // need the close before day 1
-  const dj = await cached(`uxd_${name}_${ymd(dStart)}_${ymd(end)}`, () =>
-    upstoxJson(`https://api.upstox.com/v3/historical-candle/${key}/days/1/${ymd(end)}/${ymd(dStart)}`));
-  parse(dj?.data?.candles, (d, b) => daily.set(d, b.c));
+  // Daily closes by calendar year: past years cached for good, the current
+  // year cached only for today.
+  for (let y = dStart.getUTCFullYear(); y <= end.getUTCFullYear(); y++) {
+    const yFrom = `${y}-01-01`, yTo = `${y}-12-31` < today ? `${y}-12-31` : today;
+    const past = yTo < ymd(new Date(Date.now() - 3 * 86400000));
+    const dj = await cached(past ? `uxdy_${name}_${y}` : `uxdy_${name}_${y}_${today}`, () =>
+      upstoxJson(`https://api.upstox.com/v3/historical-candle/${key}/days/1/${yTo}/${yFrom}`));
+    parse(dj?.data?.candles, (d, b) => daily.set(d, b.c));
+  }
   // Daily candles can lag by a day: fall back to the intraday last close.
   for (const [d, list] of bars) if (!daily.has(d) && list.length) daily.set(d, list.at(-1).c);
   return { bars, daily };
@@ -213,7 +220,21 @@ async function deliveryFor(date) {
 
 // Loads `days` calendar days of history ending on `endDate` (default today).
 // withDelivery: also fetch NSE delivery % files (only ideas.js uses them).
+// Remove same-day snapshots of recent periods left from earlier days.
+let staleCleaned = false;
+async function removeStaleSnapshots() {
+  if (staleCleaned) return;
+  staleCleaned = true;
+  const today = ymd(new Date(Date.now() + 19800000));
+  const names = await fs.readdir(CACHE_DIR).catch(() => []);
+  for (const f of names) {
+    const m = f.match(/_asof_(\d{4}-\d{2}-\d{2})$/);
+    if (m && m[1] !== today) await fs.unlink(path.join(CACHE_DIR, f)).catch(() => {});
+  }
+}
+
 export async function loadData(days, { endDate, withDelivery = true } = {}) {
+  await removeStaleSnapshots();
   const end = new Date(endDate || ymd(new Date(Date.now() + 19800000)));
   const start = new Date(end);
   start.setUTCDate(start.getUTCDate() - days);
@@ -384,4 +405,16 @@ export function summarize(trades) {
     profitFactor: grossLoss ? +(grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? 99 : 0),
     maxDrawdownPct: +maxDd.toFixed(2),
   };
+}
+
+// Daily-history chunks for the swing scripts: 2008-2016, 2017..last year and
+// the current year. Only the current-year key contains today's date, so a new
+// day re-fetches one small chunk instead of ten years.
+export function dailyParts(today = ymd(new Date(Date.now() + 19800000))) {
+  const y = Number(today.slice(0, 4));
+  return [
+    ["2008-01-01", "2016-12-31", "2008-01-01"],
+    ["2017-01-01", `${y - 1}-12-31`, `2017-01-01_${y - 1}-12-31`],
+    [`${y}-01-01`, today, `${y}_${today}`],
+  ];
 }

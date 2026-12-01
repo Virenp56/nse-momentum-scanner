@@ -2,7 +2,7 @@
 // Shared by the live server (index.js) and the backtest (backtest/backtest.js).
 
 // One scan a day at 09:30 (scans are independent; one pick per scan).
-export const SCAN_TIMES = ["09:30"];
+export const SCAN_TIMES = ["09:30", "13:00"];
 export const PICK_TIMES = SCAN_TIMES;
 export const PICKS_PER_SLOT = 1;
 // false = a later scan may pick the same stock as an earlier one
@@ -25,10 +25,32 @@ export const STRATEGY = {
   requireEmaTrend: false, // require 5m EMA9/EMA20 aligned with the trade
   minTurnoverCr: 5, // Rs crore traded so far today (liquidity floor)
   maxCandidates: 8, // how many ranked losers to check per scan
+  // News factors (backtest/news_test.js, 4 years): prefer losers whose
+  // results / board meeting was today or last session, and skip stocks with
+  // an ex-date today. Raised the 4-year result from +28.7% to +65.1%
+  // (better in both halves). Set news: null to turn off.
+  news: { preferResults: true, skipExDateToday: true },
   slPct: 0.75, // fixed stop-loss %
   targetPct: 0, // 0 = no target, hold until squareOff
   squareOff: "15:15",
 };
+
+// 13:00 pick: ONLY results-driven F&O losers (results / board meeting today
+// or last session), trading below VWAP, stop 1.5%, held to 15:15.
+// backtest/news13_test.js (4 years, F&O): +16.3% / +18.9% in the two halves,
+// +35.2% over 274 trades (0.13%/trade, PF 1.34); 8 of 12 nearby variants
+// were profitable in both halves. Without the results filter, no 13:00 rule
+// (shorts or longs, 120 tested) was profitable in both halves, so on days
+// with no results-driven loser there is no 13:00 pick.
+export const STRATEGY_1300 = {
+  ...STRATEGY,
+  requireVwapSide: true,
+  slPct: 1.5,
+  news: { preferResults: true, skipExDateToday: true, resultsOnly: true },
+};
+
+// Rules per scan time (manual scans at other times use the 09:30 rules)
+export const SLOT_STRATEGIES = { "09:30": STRATEGY, "13:00": STRATEGY_1300 };
 
 // ---------------------------------------------------------------------------
 // MONTHLY "Momentum + Low-Volatility" strategy (swing / positional, long only)
