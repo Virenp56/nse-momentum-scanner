@@ -6,6 +6,13 @@ import cron from "node-cron";
 import { fetchGainers, fetchLosers } from "./nse.js";
 import { getToday, saveToday, clearToday } from "./storage.js";
 import { buildRecommendations } from "./recommendations.js";
+import {
+  runMonthly,
+  getMonthly,
+  getMonthlyStatus,
+  isFirstWeekdayOfMonth,
+} from "./monthly.js";
+import { MONTHLY } from "./strategyConfig.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
@@ -126,6 +133,33 @@ app.delete("/api/today", async (_, res, next) => {
   } catch (e) {
     next(e);
   }
+});
+
+// ---- Monthly "Momentum + Low-Volatility" screener --------------------------
+// Runs at 08:30 IST on the first weekday of each month (on the previous
+// month's final close); can also be started on demand from the UI.
+{
+  const [hour, minute] = MONTHLY.runAt.split(":");
+  cron.schedule(
+    `${minute} ${hour} * * 1-5`,
+    () => {
+      if (isFirstWeekdayOfMonth()) runMonthly().catch(console.error);
+    },
+    { timezone: "Asia/Kolkata" }
+  );
+}
+
+app.get("/api/monthly", async (_, res, next) => {
+  try {
+    res.json(await getMonthly());
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/monthly/run", (_, res) => {
+  if (!getMonthlyStatus().running) runMonthly().catch(console.error); // runs in background (~2-3 min)
+  res.json(getMonthlyStatus());
 });
 
 const port = process.env.PORT || 8080;

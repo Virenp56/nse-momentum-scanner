@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { Empty, Recommendation } from './components';
 import { Calculator } from './Calculator';
+import { Monthly } from './Monthly';
 
 // Keep in sync with server/src/strategyConfig.js
 // One scan a day at 09:30, one pick
@@ -129,6 +130,9 @@ export default function App() {
         <button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}>
           Dashboard
         </button>
+        <button className={page === 'monthly' ? 'active' : ''} onClick={() => setPage('monthly')}>
+          Monthly
+        </button>
         <button className={page === 'history' ? 'active' : ''} onClick={() => setPage('history')}>
           History
         </button>
@@ -159,7 +163,9 @@ export default function App() {
         </div>
       )}
 
-      {loading ? (
+      {page === 'monthly' ? (
+        <Monthly />
+      ) : loading ? (
         <div className="loading">Loading market workspace…</div>
       ) : page === 'home' ? (
         <Dashboard

@@ -1213,3 +1213,217 @@ footer {
   font-size: 10px;
   color: #94a3b8;
 }
+
+/* ---------------- Monthly screener ---------------- */
+.monthly {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* grid items default to min-width:auto and would stretch to the table's
+   min-width; let them shrink so the table scrolls inside its own box */
+.monthly > * {
+  min-width: 0;
+}
+
+.monthly .card {
+  padding: 16px;
+}
+
+.monthly .section-heading {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.monthly .section-heading h2 {
+  margin-top: 6px;
+}
+
+.run-button {
+  background: #2563eb;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-weight: 700;
+  font-size: 13px;
+  color: #fff;
+}
+
+.run-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.monthly-progress {
+  margin-top: 12px;
+}
+
+.progress-bar-fill.determinate {
+  position: static;
+  animation: none;
+  transition: width 0.4s ease;
+}
+
+.monthly-status-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+@media (min-width: 680px) {
+  .monthly-status-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.switch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #0f172a;
+  border: 1px solid #293a54;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.switch-card strong {
+  font-size: 15px;
+}
+
+.switch-card small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.switch-card.on {
+  border-color: #166534;
+}
+
+.switch-card.on strong {
+  color: #86efac;
+}
+
+.switch-card.off {
+  border-color: #7f1d1d;
+}
+
+.switch-card.off strong {
+  color: #fda4af;
+}
+
+.sell-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.capital-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.capital-input input {
+  width: 120px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 7px 9px;
+  color: #f8fafc;
+  font-family: "DM Mono", monospace;
+  font-size: 13px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+  border: 1px solid #293a54;
+  border-radius: 12px;
+}
+
+.monthly-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 560px;
+}
+
+.monthly-table th {
+  text-align: left;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  background: #0f172a;
+  padding: 9px 10px;
+  position: sticky;
+  top: 0;
+}
+
+.monthly-table td {
+  padding: 8px 10px;
+  border-top: 1px solid #1e2b40;
+}
+
+.monthly-table tbody tr:hover {
+  background: rgba(59, 130, 246, 0.06);
+}
+
+.monthly-table .num {
+  text-align: right;
+  font-family: "DM Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.monthly-table .pos {
+  color: #86efac;
+}
+
+.monthly-table .neg {
+  color: #fda4af;
+}
+
+.muted {
+  color: #94a3b8;
+}
+
+.pill.keep {
+  background: #1e3a8a;
+  color: #bfdbfe;
+}
+
+.monthly-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.monthly-totals b {
+  font-family: "DM Mono", monospace;
+  color: #f8fafc;
+}
+
+.monthly-totals .warn {
+  flex-basis: 100%;
+  color: #fcd34d;
+  font-size: 11px;
+}
+
+.monthly-rules {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.monthly-rules ol {
+  padding-left: 18px;
+  margin: 10px 0;
+}

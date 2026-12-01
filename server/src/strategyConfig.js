@@ -29,3 +29,30 @@ export const STRATEGY = {
   targetPct: 0, // 0 = no target, hold until squareOff
   squareOff: "15:15",
 };
+
+// ---------------------------------------------------------------------------
+// MONTHLY "Momentum + Low-Volatility" strategy (swing / positional, long only)
+// Found and checked with backtest/stocks.js: chosen on 2010-2018, unseen
+// 2019-2026 gave ~21% a year with a ~14% worst drop (NIFTY: 11%, 38%).
+// Once a month, on the last trading day's close:
+//   universe = top `universe` NSE EQ stocks by traded value on the first
+//              trading day of the month (>= minValueCr traded, >= minPrice)
+//   score    = average of (rank by momentumMonths return, skipping the latest
+//              skipDays) and (rank by lowest volDays daily volatility)
+//   hold the best `topN`, equal amounts; buy at the next day's open
+// The server runs it at 08:30 IST on the first weekday of each month (on the
+// previous month's final close), so orders go in at that morning's open.
+//   trend switch: if NIFTY closes below its trendSma-day average, hold cash
+export const MONTHLY = {
+  topN: 20,
+  universe: 500,
+  minPrice: 20,
+  minValueCr: 1,
+  momentumMonths: 12,
+  skipDays: 21,
+  volDays: 252,
+  minVolObs: 200,
+  minHistoryDays: 260,
+  trendSma: 200,
+  runAt: "08:30", // IST, first weekday of each month
+};

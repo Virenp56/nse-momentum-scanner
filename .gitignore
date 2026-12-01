@@ -5,3 +5,5 @@ server/data/today.json
 server/data/history.json
 server/backtest/results/
 server/backtest/cache/
+server/data/monthly.json
+server/today.json
