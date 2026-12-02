@@ -109,6 +109,19 @@ function run(r) {
   };
 }
 
+function yearly(r) {
+  const out = {};
+  for (const d of days) {
+    let pool = d.cands.filter((c) => r.side * c.p >= r.lo && r.side * c.p <= r.hi && !c.exToday && (!r.vw || c.vwapSide === r.side));
+    pool.sort((a, b) => r.side * b.p - r.side * a.p);
+    const c = r.pref === "newsOnly" ? pool.find((x) => x.news) : pool[0];
+    if (!c) continue;
+    const y = d.date.slice(0, 4);
+    out[y] = +((out[y] || 0) + c.out[`${r.side}_${r.sl}`]).toFixed(1);
+  }
+  return out;
+}
+
 const res = rules.map(run);
 
 // Reference rows: the live rules, evaluated at this entry time
@@ -117,10 +130,15 @@ const REF = [
   ["no news: biggest loser, SL 0.75%", { side: -1, lo: 3, hi: 9.5, pref: "none", vw: false, sl: 0.75 }],
   ["results only, SL 0.75%", { side: -1, lo: 3, hi: 9.5, pref: "resultsOnly", vw: false, sl: 0.75 }],
   ["live 13:00 rule: results only + below VWAP, SL 1.5%", { side: -1, lo: 3, hi: 9.5, pref: "resultsOnly", vw: true, sl: 1.5 }],
+  ["BUY gainer + fresh news, SL 0.75%", { side: 1, lo: 3, hi: 9.5, pref: "newsOnly", vw: false, sl: 0.75 }],
+  ["BUY gainer + fresh news, SL 1%", { side: 1, lo: 3, hi: 9.5, pref: "newsOnly", vw: false, sl: 1.0 }],
+  ["BUY gainer + fresh news, SL 1.5%", { side: 1, lo: 3, hi: 9.5, pref: "newsOnly", vw: false, sl: 1.5 }],
+  ["BUY gainer + fresh news + above VWAP, SL 1%", { side: 1, lo: 3, hi: 9.5, pref: "newsOnly", vw: true, sl: 1.0 }],
 ];
 console.log(`
 REFERENCE (${TIME} entry):`);
 console.table(REF.map(([label, r]) => { const x = run(r); return { rule: label, "Dec22-Nov24": x.A, "Dec24-Nov26": x.B, "4y": x.total, trades: x.n, "avg%": x.avg, PF: x.PF, yrs: x.yrsPos }; }));
+console.log(`YEARS (${TIME}) for "BUY gainer + fresh news, SL 1%":`, JSON.stringify(yearly({ side: 1, lo: 3, hi: 9.5, pref: "newsOnly", vw: false, sl: 1.0 })));
 const robust = res.filter((r) => r.A > 0 && r.B > 0 && r.n >= 100).sort((a, b) => Math.min(b.A, b.B) - Math.min(a.A, a.B));
 console.log(`\n${TIME} entry: ${res.length} rules tested, ${robust.length} profitable in BOTH halves with >= 100 trades`);
 console.table(robust.slice(0, 15).map((r) => ({ rule: r.rule, "Dec22-Nov24": r.A, "Dec24-Nov26": r.B, "4y": r.total, trades: r.n, "avg%": r.avg, PF: r.PF, yrs: r.yrsPos })));

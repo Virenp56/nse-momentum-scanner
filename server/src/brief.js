@@ -68,6 +68,29 @@ async function safe(name, fn, errors) {
   try { return await fn(); } catch (e) { errors.push(`${name}: ${e.message.slice(0, 120)}`); return null; }
 }
 
+// ---- NSE event lists (shared by the brief and the scan-time news check) ----------
+const meetingsUrl = (lastSession, today) => `https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(addDays(today, 10))}`;
+const ACTIONS_URL = "https://www.nseindia.com/api/corporates-corporateActions?index=equities";
+const announcementsUrl = (lastSession, today) => `https://www.nseindia.com/api/corporate-announcements?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(today)}`;
+
+const mapMeetings = (raw) => (Array.isArray(raw) ? raw : []).map((m) => ({
+  symbol: m.bm_symbol, date: nseDate(m.bm_date)?.date, purpose: m.bm_purpose,
+  desc: (m.bm_desc || "").slice(0, 220),
+  results: /financial results|results/i.test(`${m.bm_purpose} ${m.bm_desc}`),
+})).filter((m) => m.symbol && m.date);
+
+const mapActions = (raw, today) => (Array.isArray(raw) ? raw : []).map((a) => ({
+  symbol: a.symbol, exDate: nseDate(a.exDate)?.date, subject: a.subject,
+})).filter((a) => a.symbol && a.exDate && a.exDate >= today && a.exDate <= addDays(today, 10));
+
+const mapAnnouncements = (raw, lastSession) => (Array.isArray(raw) ? raw : []).map((a) => {
+  const when = nseDate(a.an_dt);
+  return {
+    symbol: a.symbol, date: when?.date, time: when?.time,
+    subject: a.desc, text: (a.attchmntText || "").slice(0, 240), link: a.attchmntFile || null,
+  };
+}).filter((a) => a.symbol && a.date && (a.date > lastSession || (a.date === lastSession && (a.time || "00:00") >= "15:30")));
+
 // ---- build ----------------------------------------------------------------------
 export async function buildBrief() {
   return withBrowserJob(buildBriefNow);
@@ -85,9 +108,9 @@ async function buildBriefNow() {
   const preopen = await safe("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"), errors);
   const fiidii = await safe("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"), errors);
   const ban = await safe("ban list", () => banList(), errors);
-  const meetings = await safe("board meetings", () => fetchNseJson(`https://www.nseindia.com/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(addDays(today, 10))}`), errors);
-  const actions = await safe("corporate actions", () => fetchNseJson("https://www.nseindia.com/api/corporates-corporateActions?index=equities"), errors);
-  const announcements = await safe("announcements", () => fetchNseJson(`https://www.nseindia.com/api/corporate-announcements?index=equities&from_date=${ddmmyyyy(lastSession)}&to_date=${ddmmyyyy(today)}`), errors);
+  const meetings = await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors);
+  const actions = await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors);
+  const announcements = await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors);
   const deals = await safe("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"), errors);
 
 
@@ -119,21 +142,9 @@ async function buildBriefNow() {
       buyCr: Number(r.buyValue), sellCr: Number(r.sellValue), netCr: Number(r.netValue),
     })),
     ban: ban || { forDate: null, symbols: [] },
-    meetings: (Array.isArray(meetings) ? meetings : []).map((m) => ({
-      symbol: m.bm_symbol, date: nseDate(m.bm_date)?.date, purpose: m.bm_purpose,
-      desc: (m.bm_desc || "").slice(0, 220),
-      results: /financial results|results/i.test(`${m.bm_purpose} ${m.bm_desc}`),
-    })).filter((m) => m.symbol && m.date),
-    actions: (Array.isArray(actions) ? actions : []).map((a) => ({
-      symbol: a.symbol, exDate: nseDate(a.exDate)?.date, subject: a.subject,
-    })).filter((a) => a.symbol && a.exDate && a.exDate >= today && a.exDate <= addDays(today, 10)),
-    announcements: (Array.isArray(announcements) ? announcements : []).map((a) => {
-      const when = nseDate(a.an_dt);
-      return {
-        symbol: a.symbol, date: when?.date, time: when?.time,
-        subject: a.desc, text: (a.attchmntText || "").slice(0, 240), link: a.attchmntFile || null,
-      };
-    }).filter((a) => a.symbol && a.date && (a.date > lastSession || (a.date === lastSession && (a.time || "00:00") >= "15:30"))),
+    meetings: mapMeetings(meetings),
+    actions: mapActions(actions, today),
+    announcements: mapAnnouncements(announcements, lastSession),
     deals: [
       ...(deals?.BULK_DEALS_DATA || []).map((d) => ({ type: "Bulk", ...d })),
       ...(deals?.BLOCK_DEALS_DATA || []).map((d) => ({ type: "Block", ...d })),
@@ -158,6 +169,48 @@ export async function getTodaysBrief() {
   const b = await getBrief();
   if (b && b.date === istToday()) return b;
   try { return await buildBrief(); } catch (e) { console.error("Brief build failed:", e.message); return b; }
+}
+
+// ---- scan-time news check ---------------------------------------------------------
+// Fresh copy of the event lists at the moment of a scan (4 quick fetches), so
+// announcements made after the 09:10 brief are seen. Same URLs and same
+// mapping as the brief, so the pick logic (results today / last session,
+// ex-date today) reads exactly the same fields. If a list cannot be fetched,
+// it comes from the latest saved brief (which covers the next 10 days, so a
+// brief up to 4 days old still covers today). Does not overwrite the brief.
+// Must run inside withBrowserJob (the scan already does).
+export async function scanNews() {
+  const today = istToday();
+  const lastSession = prevWeekday(today);
+  const errors = [];
+  const saved = await getBrief().catch(() => null);
+  const fallback = saved?.date && saved.date >= addDays(today, -4) ? saved : null;
+
+  const meetings = await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors);
+  const actions = await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors);
+  const announcements = await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors);
+  const ban = await safe("ban list", () => banList(), errors);
+
+  const choose = (fresh, map, field) =>
+    fresh != null ? { v: map(fresh), live: true } : fallback ? { v: fallback[field] || [], live: false } : null;
+  const m = choose(meetings, mapMeetings, "meetings");
+  const a = choose(actions, (x) => mapActions(x, today), "actions");
+  const n = choose(announcements, (x) => mapAnnouncements(x, lastSession), "announcements");
+  const parts = [m, a, n];
+  const source = parts.every((x) => x?.live) ? "live" : parts.some((x) => x?.live) ? "partial" : fallback ? "saved" : "none";
+
+  return {
+    date: today,
+    lastSession,
+    // null when there is neither a live list nor a saved brief: the pick then
+    // runs without news factors, as it did when the brief was unavailable
+    meetings: m ? m.v : null,
+    actions: a ? a.v : [],
+    announcements: n ? n.v : [],
+    ban: ban || (fallback?.ban?.forDate === today ? fallback.ban : { forDate: null, symbols: [] }),
+    deals: fallback?.date === today ? fallback.deals || [] : [],
+    check: { at: new Date().toISOString(), source, savedBrief: fallback ? fallback.date : null, errors },
+  };
 }
 
 // ---- risk flags -----------------------------------------------------------------

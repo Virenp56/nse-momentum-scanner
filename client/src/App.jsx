@@ -213,6 +213,7 @@ export default function App() {
             exportJson={exportJson}
             clear={clear}
           />
+          <JobLog />
           <Calculator />
         </>
       )}
@@ -267,6 +268,39 @@ function StrategyGuide() {
 }
 
 // Previous days' picks, kept by the server (MongoDB in production)
+// Recent scheduled / manual job runs from the server (scans, brief, monthly)
+function JobLog() {
+  const [jobs, setJobs] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => {
+    setError('');
+    api.get('/jobs?limit=30').then((r) => setJobs(r.data?.jobs || [])).catch((e) => setError(e.message));
+  }, []);
+  useEffect(load, [load]);
+  const when = (iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  const by = { schedule: 'auto', external: 'cron-job.org', manual: 'manual' };
+  return (
+    <section className="card job-log">
+      <div className="section-title">
+        <h2>Job log</h2>
+        <button className="link-button" onClick={load}>Refresh</button>
+      </div>
+      {error && <p className="neg">Could not load: {error}</p>}
+      {jobs && !jobs.length && <p className="muted">No runs recorded yet.</p>}
+      {jobs?.length > 0 && (
+        <ul className="job-list">
+          {jobs.map((j, i) => (
+            <li key={i} className={j.ok ? '' : 'failed'}>
+              <div><b>{j.job}</b> <span className="muted">· {by[j.trigger] || j.trigger} · {when(j.start)} IST · {Math.round(j.ms / 1000)}s</span></div>
+              <small className={j.ok ? '' : 'neg'}>{j.ok ? j.result : `Failed: ${j.error}`}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function History() {
   const [days, setDays] = useState(null);
   const [error, setError] = useState('');

@@ -15,7 +15,8 @@ import {
   isFirstWeekdayOfMonth,
 } from "./monthly.js";
 import { MONTHLY } from "./strategyConfig.js";
-import { buildBrief, getBrief, getTodaysBrief, flagsFor, istToday } from "./brief.js";
+import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
+import { logJob, getJobs } from "./jobs.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
@@ -53,6 +54,18 @@ async function runScan(forcedTime) {
   return withBrowserJob(() => runScanNow(forcedTime));
 }
 
+// Same, recorded in the job log (More page)
+function loggedScan(forcedTime, trigger) {
+  const time = forcedTime || indiaTime();
+  return logJob(`scan ${time}`, trigger, async () => {
+    const day = await runScan(time);
+    const s = day.scans.find((x) => x.time === time);
+    const p = s?.recommendations?.topPicks?.[0];
+    const news = s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "";
+    return { day, logText: (p ? `pick ${p.symbol} @ ${p.entry}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
+  }).then((r) => r.day);
+}
+
 async function runScanNow(forcedTime) {
   if (scanning) throw new Error("A scan is already in progress.");
   scanning = true;
@@ -85,14 +98,20 @@ async function runScanNow(forcedTime) {
     const exclude = EXCLUDE_EARLIER_PICKS
       ? slotPicks(day.scans, time).map((p) => p.symbol)
       : [];
-    const recs = await buildRecommendations(scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY });
+    // Quick news check now (results / ex-dates / announcements / ban list),
+    // falling back to the saved morning brief per list. The pick reads the
+    // same fields as before; only the warning flags get fresher.
+    const news = await scanNews().catch((e) => { console.error("News check failed:", e.message); return null; });
+    scanEntry.newsCheck = news?.check || { at: new Date().toISOString(), source: "none", errors: ["news check failed"] };
+    const recs = await buildRecommendations(scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news });
     if (PICK_TIMES.includes(time)) {
       recs.topPicks.forEach((p) => (p.pickTime = time));
     }
-    // Risk flags from the morning brief (events today). Flags only warn:
-    // the tested rules are not changed.
-    const brief = await getTodaysBrief().catch(() => null);
-    recs.topPicks.forEach((p) => (p.flags = flagsFor(p.symbol, brief, { horizonDays: 0 })));
+    // Risk flags (events today). Flags only warn: the tested rules are not changed.
+    recs.topPicks.forEach((p) => {
+      p.flags = flagsFor(p.symbol, news, { horizonDays: 0 });
+      p.newsCheck = scanEntry.newsCheck;
+    });
     // Manual scans (other times) show in History but not on the dashboard
     scanEntry.recommendations = recs;
     // Dashboard shows today's slot picks (max 2)
@@ -110,12 +129,21 @@ for (const time of scanTimes) {
   const [hour, minute] = time.split(":");
   cron.schedule(
     `${minute} ${hour} * * 1-5`,
-    () => runScan(time).catch(console.error),
+    () => loggedScan(time, "schedule").catch(console.error),
     { timezone: "Asia/Kolkata" }
   );
 }
 
 app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind() }));
+
+// Recent job runs (scans, brief, monthly) with trigger, duration and result
+app.get("/api/jobs", async (req, res, next) => {
+  try {
+    res.json({ jobs: await getJobs(Math.min(Number(req.query.limit) || 40, 80)) });
+  } catch (e) {
+    next(e);
+  }
+});
 
 // Previous days (scans + picks), newest first
 app.get("/api/history", async (req, res, next) => {
@@ -139,7 +167,7 @@ app.get("/api/day/:date", async (req, res, next) => {
 app.post("/api/scan", async (req, res, next) => {
   try {
     const forcedTime = req.body?.time;
-    res.json(await runScan(forcedTime));
+    res.json(await loggedScan(forcedTime, "manual"));
   } catch (e) {
     next(e);
   }
@@ -178,7 +206,7 @@ app.delete("/api/today", async (_, res, next) => {
   cron.schedule(
     `${minute} ${hour} * * 1-5`,
     () => {
-      if (isFirstWeekdayOfMonth()) runMonthly().catch(console.error);
+      if (isFirstWeekdayOfMonth()) logJob("monthly", "schedule", () => runMonthly().then(() => "monthly run done")).catch(console.error);
     },
     { timezone: "Asia/Kolkata" }
   );
@@ -203,10 +231,11 @@ app.get("/api/monthly", async (_, res, next) => {
 // ---- Morning brief ------------------------------------------------------------
 // Built at 09:10 IST on weekdays (after the 09:00-09:08 pre-open), before the
 // 09:30 scan; can be refreshed from the UI.
-cron.schedule("10 9 * * 1-5", () => buildBrief().catch((e) => console.error("Brief failed:", e.message)), {
+cron.schedule("10 9 * * 1-5", () => logJob("brief", "schedule", () => buildBrief().then(briefResult)).catch((e) => console.error("Brief failed:", e.message)), {
   timezone: "Asia/Kolkata",
 });
 
+const briefResult = (b) => `brief built${b?.errors?.length ? ` (${b.errors.length} source errors: ${b.errors.map((e) => e.split(":")[0]).join(", ")})` : ""}`;
 let briefBuilding = null;
 app.get("/api/brief", async (_, res, next) => {
   try {
@@ -219,7 +248,9 @@ app.get("/api/brief", async (_, res, next) => {
 
 app.post("/api/brief/refresh", async (_, res, next) => {
   try {
-    briefBuilding ||= buildBrief().finally(() => (briefBuilding = null));
+    briefBuilding ||= logJob("brief", "manual", () => buildBrief().then((b) => ({ b, logText: briefResult(b) })))
+      .then((r) => r.b)
+      .finally(() => (briefBuilding = null));
     const brief = await briefBuilding;
     res.json({ brief, stale: false, building: false });
   } catch (e) {
@@ -228,7 +259,7 @@ app.post("/api/brief/refresh", async (_, res, next) => {
 });
 
 app.post("/api/monthly/run", (_, res) => {
-  if (!getMonthlyStatus().running) runMonthly().catch(console.error); // runs in background (~2-3 min)
+  if (!getMonthlyStatus().running) logJob("monthly", "manual", () => runMonthly().then(() => "monthly run done")).catch(console.error); // background (~2-3 min)
   res.json(getMonthlyStatus());
 });
 
@@ -251,8 +282,9 @@ const scanJob = (time) => async () => {
   if (!isWeekday()) return "skipped: weekend";
   const day = await getToday();
   if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
-  await runScan(time);
-  return `${time} scan done`;
+  const after = await runScan(time);
+  const p = after.scans.find((x) => x.time === time)?.recommendations?.topPicks?.[0];
+  return `${time} scan done: ${p ? `pick ${p.symbol} @ ${p.entry}` : "no pick"}`;
 };
 
 const cronJobs = {
@@ -262,8 +294,7 @@ const cronJobs = {
     const b = await getBrief();
     const builtIst = b?.builtAt ? new Date(new Date(b.builtAt).getTime() + 19800000).toISOString() : "";
     if (b?.date === istToday() && builtIst.slice(11, 16) >= "09:05") return "skipped: today's brief already built";
-    await buildBrief();
-    return "brief built";
+    return briefResult(await buildBrief());
   },
   "scan-0930": scanJob("09:30"),
   "scan-1300": scanJob("13:00"),
@@ -289,8 +320,9 @@ app.all("/api/cron/:job", (req, res) => {
   const job = cronJobs[req.params.job];
   if (!job) return res.status(404).json({ error: `unknown job; use one of: ${Object.keys(cronJobs).join(", ")}` });
   res.status(202).json({ ok: true, job: req.params.job, accepted: new Date().toISOString() });
+  const label = { "scan-0930": "scan 09:30", "scan-1300": "scan 13:00" }[req.params.job] || req.params.job;
   Promise.resolve()
-    .then(() => job(req.query))
+    .then(() => (req.params.job === "wake" ? job(req.query) : logJob(label, "external", () => job(req.query))))
     .then((r) => console.log(`[cron] ${req.params.job}: ${r}`))
     .catch((e) => console.error(`[cron] ${req.params.job} failed:`, e.message));
 });

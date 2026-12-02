@@ -33,6 +33,14 @@ function marketPhase() {
   return { label: 'Market closed', open: false };
 }
 
+// "09:30" + 10 -> "9:40"
+function addMins(hhmm, mins) {
+  const [h, m] = hhmm.split(':').map(Number);
+  const t = h * 60 + m + mins;
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+const istClock = (iso) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+
 function TradePlan({ pick }) {
   const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
   const [leverage, setLeverage] = useState(() => readNum('intradayLeverage', 5));
@@ -48,6 +56,12 @@ function TradePlan({ pick }) {
   const isResultsFlag = (f) => /^Results/.test(f.text);
   const high = (pick.flags || []).some((f) => f.level === 'high' && !(pick.newsBasis === 'results' && isResultsFlag(f)));
   const at = pick.pickTime ? pick.pickTime.replace(/^0/, '') : '9:30';
+  // Entry window (backtest/entry_window_test.js): limit order at the pick
+  // price or better, valid 10 minutes; not filled -> no trade.
+  const limit = Number(pick.trade?.entryLimit || entry);
+  const validMins = pick.trade?.entryValidMins || 10;
+  const until = addMins(pick.pickTime || '09:30', validMins);
+  const nc = pick.newsCheck;
 
   return (
     <section className={`card trade-card ${isShort ? 'short' : 'long'}`}>
@@ -71,7 +85,7 @@ function TradePlan({ pick }) {
       <Flags flags={pick.flags} />
 
       <div className="level-grid">
-        <div><small>Entry ≈</small><b>{inr(entry)}</b></div>
+        <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><small className="sub">till {until}</small></div>
         <div><small>Stop-loss</small><b className="neg">{inr(stop)}</b></div>
         <div><small>{target ? 'Target' : 'Exit by'}</small><b>{target ? inr(target) : exitBy}</b></div>
       </div>
@@ -95,8 +109,12 @@ function TradePlan({ pick }) {
       </div>
 
       <ol className="steps">
-        <li><b>{isShort ? 'Sell' : 'Buy'} {qty || '—'} {pick.symbol}</b> as intraday (MIS) at market, right at {at}.</li>
-        <li>Place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
+        <li>
+          Place a <b>LIMIT {isShort ? 'SELL' : 'BUY'}</b> for <b>{qty || '—'} {pick.symbol}</b> (intraday / MIS) at <b>{inr(limit)}</b>.
+          It fills at {inr(limit)} or {isShort ? 'higher' : 'lower'}. Never {isShort ? 'sell below' : 'buy above'} {inr(limit)}.
+        </li>
+        <li>Keep the order open until <b>{until}</b> ({validMins} min after the {at} pick). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
+        <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
         <li>{target ? <>Book profit at <b>{inr(target)}</b>, or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
       </ol>
 
@@ -106,6 +124,8 @@ function TradePlan({ pick }) {
       {showWhy && (
         <ul className="why-list">
           {(pick.reasons || []).map((r) => <li key={r}>{r}</li>)}
+          <li>Entry: a limit at the pick price kept the 4-year backtest result; selling 0.1% lower, or at market 5–10 minutes later, gave up much of it.</li>
+          {nc && <li>News checked at {istClock(nc.at)} ({nc.source === 'live' ? 'live from NSE' : nc.source === 'partial' ? 'partly live, rest from the saved brief' : nc.source === 'saved' ? `from the saved brief of ${nc.savedBrief}` : 'unavailable'}).</li>}
         </ul>
       )}
     </section>

@@ -172,7 +172,7 @@ export const rankKey = (f, side) => side * f.pChange;
 // events: { results: Set (results/board meeting today or last session),
 //           exDate: Set (ex-date today) } from the morning brief.
 export function newsEvents(brief) {
-  if (!brief) return null;
+  if (!brief || !brief.meetings) return null;
   const days = new Set([brief.date, brief.lastSession]);
   return {
     results: new Set((brief.meetings || []).filter((m) => m.results && days.has(m.date)).map((m) => m.symbol)),
@@ -238,7 +238,9 @@ async function liveFeatures(cand) {
 // scan: { gainers, losers } payloads from ONE scan (scans are independent).
 // options.exclude: symbols not to pick again (only when EXCLUDE_EARLIER_PICKS)
 // cfg: the rules for this scan slot (SLOT_STRATEGIES in strategyConfig.js)
-export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY } = {}) {
+// news: brief-shaped event lists from scanNews(), taken at scan time; when
+// not given, the saved morning brief is used.
+export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news } = {}) {
   try {
     const indices = await fetchAllIndices().catch(() => []);
     const niftyRow = (indices || []).find(
@@ -268,7 +270,8 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY 
 
     // News factors from the morning brief: results-driven movers first,
     // ex-date-today stocks dropped. Then check candidates in that order.
-    const events = cfg.news ? newsEvents(await getTodaysBrief().catch(() => null)) : null;
+    const newsSrc = news !== undefined ? news : await getTodaysBrief().catch(() => null);
+    const events = cfg.news ? newsEvents(newsSrc) : null;
     const { ordered, skipped } = orderWithNews(inBand, events, cfg);
     const ranked = ordered.slice(0, cfg.maxCandidates);
 
@@ -327,7 +330,15 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY 
           currentChange: f.pChange,
           reasons,
           entry: f.ltp,
-          trade: tradeLevels(f.ltp, side, cfg),
+          trade: {
+            ...tradeLevels(f.ltp, side, cfg),
+            // backtest/entry_window_test.js: a limit order at the pick price (or
+            // better), valid 10 minutes, kept the 4-year result (09:30 +65.8% vs
+            // +66.3%, 13:00 +33.8% vs +35.2%, ~99% of days filled). Entering
+            // 0.1% worse, or at market 5-10 min later, lost much of the edge.
+            entryLimit: roundTick(f.ltp),
+            entryValidMins: cfg.entryValidMins ?? 10,
+          },
           raw: { ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)) },
         },
       ],

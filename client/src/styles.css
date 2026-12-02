@@ -1993,3 +1993,15 @@ footer {
 .history-slot .neg {
   color: #fda4af;
 }
+
+/* entry window under the limit price */
+.level-grid small.sub { display: block; margin-top: 2px; font-size: 11px; opacity: 0.75; }
+
+/* job log (More page) */
+.job-log { padding: 16px 20px; margin-top: 10px; }
+.job-log .section-title { display: flex; align-items: center; justify-content: space-between; margin: 0 0 4px; }
+.job-log .section-title h2 { margin: 0; }
+.job-list { list-style: none; margin: 0; padding: 0; }
+.job-list li { padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, 0.18); display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+.job-list li:first-child { border-top: 0; }
+.job-list li.failed b { color: var(--loss, #d33); }
