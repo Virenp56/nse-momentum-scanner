@@ -257,6 +257,27 @@ export async function fetchIntraday5m(symbol) {
     .reverse();
 }
 
+// 5-minute candles for one day, with times, for checking how a pick played
+// out: today's from the intraday API, earlier days from the historical API.
+// Returns [{ t (minutes since midnight IST), o, h, l, c }], oldest first.
+export async function fetch5mForDate(symbol, date) {
+  const isin = (await getIsinMap()).get(symbol);
+  if (!isin) throw new Error(`No ISIN for ${symbol}`);
+  const key = encodeURIComponent(`NSE_EQ|${isin}`);
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const url = date === today
+    ? `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/5`
+    : `https://api.upstox.com/v3/historical-candle/${key}/minutes/5/${date}/${date}`;
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`Upstox HTTP ${res.status} for ${symbol} ${date}`);
+  const json = await res.json();
+  const now = Date.now();
+  return (json?.data?.candles || [])
+    .filter(([ts]) => String(ts).slice(0, 10) === date && new Date(ts).getTime() + 5 * 60 * 1000 <= now)
+    .map(([ts, o, h, l, c]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c }))
+    .sort((a, b) => a.t - b.t);
+}
+
 // Generic NSE JSON fetch through the shared browser session (used by the
 // morning brief). Unlike fetchNseApiData, an empty list is a valid answer.
 export async function fetchNseJson(apiUrl) {

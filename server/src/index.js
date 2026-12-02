@@ -17,6 +17,7 @@ import {
 import { MONTHLY } from "./strategyConfig.js";
 import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
 import { logJob, getJobs } from "./jobs.js";
+import { evaluateOutcomes, liveRecord } from "./outcomes.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
@@ -135,6 +136,28 @@ for (const time of scanTimes) {
 }
 
 app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind() }));
+
+// ---- Live track record ---------------------------------------------------------
+// 15:20 IST: replay today's picks on the day's candles (fill / stop / 15:15
+// exit). Also catches up on recent days at start-up and before each scan,
+// because the free host can be asleep at 15:20. Upstox only, no browser.
+const runOutcomes = (trigger) =>
+  logJob("results", trigger, async () => {
+    const done = await evaluateOutcomes();
+    return done.length ? done.join("; ") : "nothing to evaluate";
+  });
+cron.schedule("20 15 * * 1-5", () => runOutcomes("schedule").catch((e) => console.error("Results failed:", e.message)), {
+  timezone: "Asia/Kolkata",
+});
+setTimeout(() => evaluateOutcomes().then((d) => d.length && console.log("[results] caught up:", d.join("; "))).catch(() => {}), 30000);
+
+app.get("/api/results", async (_, res, next) => {
+  try {
+    res.json(await liveRecord());
+  } catch (e) {
+    next(e);
+  }
+});
 
 // Recent job runs (scans, brief, monthly) with trigger, duration and result
 app.get("/api/jobs", async (req, res, next) => {
@@ -298,6 +321,10 @@ const cronJobs = {
   },
   "scan-0930": scanJob("09:30"),
   "scan-1300": scanJob("13:00"),
+  results: async () => {
+    const done = await evaluateOutcomes();
+    return done.length ? done.join("; ") : "nothing to evaluate";
+  },
   monthly: async (q) => {
     if (q.force !== "1" && !isFirstWeekdayOfMonth()) return "skipped: not the first weekday of the month";
     const m = await getMonthly();

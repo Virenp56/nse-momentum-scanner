@@ -49,6 +49,7 @@ export async function getHistory(limit = 30) {
       picks: (s.recommendations?.topPicks || []).map((p) => ({
         symbol: p.symbol, signal: p.signal, side: p.side, entry: p.entry,
         stopLoss: p.trade?.stopLossPrice, change: p.currentChange, newsBasis: p.newsBasis ?? null,
+        pickTime: p.pickTime || null, outcome: p.outcome || null,
       })),
     })),
   }));

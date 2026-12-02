@@ -2,6 +2,7 @@
 // Mobile-first "Today" screen: the 09:30 trade as an action plan, with
 // position size for your capital, news / event flags and a market snapshot.
 import { useEffect, useState } from 'react';
+import { OutcomeLine } from './Outcome';
 import { api } from './api';
 import { Empty, Flags } from './components';
 
@@ -79,6 +80,9 @@ function TradePlan({ pick }) {
         </div>
       </div>
 
+      {pick.outcome && (
+        <div className="outcome-banner"><span className="label">Result</span> <OutcomeLine outcome={pick.outcome} /></div>
+      )}
       {high && (
         <div className="alert soft">⚠ Event today on this stock. Read the warnings below before trading.</div>
       )}

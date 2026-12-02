@@ -6,6 +6,7 @@ import { Calculator } from './Calculator';
 import { Monthly } from './Monthly';
 import { Brief } from './Brief';
 import { Today } from './Today';
+import { LiveRecord, OutcomeLine } from './Outcome';
 
 // Keep in sync with server/src/strategyConfig.js
 // Two scans a day, one F&O pick each (09:30 and 13:00)
@@ -326,6 +327,7 @@ function History() {
       {error && <div className="alert">{error}</div>}
       {!days && !error && <div className="loading">Loading history…</div>}
       {days && !days.length && <Empty text="No days saved yet. Picks are saved from the first scan onwards." />}
+      {days && days.length > 0 && <LiveRecord />}
       <div className="history-days">
         {(days || []).map((d) => (
           <div key={d.date} className={`history-day ${open === d.date ? 'open' : ''}`}>
@@ -350,6 +352,7 @@ function History() {
                         <span>entry {fmt(p.entry)}</span>
                         <span>SL {fmt(p.stopLoss)}</span>
                         {p.newsBasis === 'results' && <span className="pill gain">results</span>}
+                        {NSE_SCAN_TIMES.includes(s.time) && <OutcomeLine outcome={p.outcome} />}
                       </div>
                     )) : <small className="muted">{s.note || 'No pick.'}</small>}
                   </div>

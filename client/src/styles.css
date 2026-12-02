@@ -2005,3 +2005,17 @@ footer {
 .job-list li { padding: 8px 0; border-top: 1px solid rgba(128, 128, 128, 0.18); display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
 .job-list li:first-child { border-top: 0; }
 .job-list li.failed b { color: var(--loss, #d33); }
+
+/* live track record */
+.outcome { font-size: 13px; }
+.mini-row .outcome { flex-basis: 100%; }
+.outcome-banner { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(128, 128, 128, 0.12); font-size: 13px; }
+.outcome-banner .label { margin-right: 6px; }
+.live-record { margin: 4px 0 16px; }
+.live-record h3 { margin: 0 0 4px; font-size: 16px; }
+.live-record p { margin: 0 0 10px; font-size: 12px; }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.live-slot { display: grid; gap: 3px; padding: 12px; border-radius: 12px; background: rgba(128, 128, 128, 0.1); }
+.live-slot b { font-size: 20px; }
+.live-slot small { font-size: 12px; }
+.history-slot .mini-row { flex-wrap: wrap; gap: 4px 10px; }
