@@ -2019,3 +2019,10 @@ footer {
 .live-slot b { font-size: 20px; }
 .live-slot small { font-size: 12px; }
 .history-slot .mini-row { flex-wrap: wrap; gap: 4px 10px; }
+
+/* position size vs recent traded value */
+.size-check { grid-column: 1 / -1; display: grid; gap: 2px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px; background: rgba(128, 128, 128, 0.1); }
+.size-check b { font-size: 13px; }
+.size-check.ok b { color: var(--gain, #2e9e5b); }
+.size-check.warn b { color: #d9a400; }
+.size-check.bad b { color: var(--loss, #d33); }

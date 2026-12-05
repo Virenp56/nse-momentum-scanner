@@ -42,6 +42,33 @@ function addMins(hhmm, mins) {
 }
 const istClock = (iso) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
 
+// Can this position fill? Compares it with the Rs traded in the stock's last
+// 10 minutes before the pick. backtest/liquidity_test.js: up to ~10% of the
+// entry window's traded value usually fills; above ~20% expect partial fills
+// at the limit and a worse exit when the stop is hit.
+function SizeCheck({ position, recentCr, dayCr }) {
+  if (!(position > 0)) return null;
+  if (!(recentCr > 0)) {
+    if (!(dayCr > 0)) return null;
+    return <div className="size-check"><small className="muted">Traded so far today: ₹{dayCr} Cr (10-minute figure not available for this pick).</small></div>;
+  }
+  const share = (position / (recentCr * 1e7)) * 100;
+  const maxOk = recentCr * 1e7 * 0.1;
+  const level = share <= 10 ? 'ok' : share <= 20 ? 'warn' : 'bad';
+  const lakh = (v) => `₹${(v / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 1 })}L`;
+  return (
+    <div className={`size-check ${level}`}>
+      <b>{level === 'ok' ? '✓ Size OK' : level === 'warn' ? '⚠ Large for this stock' : '⚠ Too large for this stock'}</b>
+      <small>
+        Your {lakh(position)} is {share.toFixed(share < 1 ? 1 : 0)}% of the ₹{recentCr} Cr traded in the last 10 minutes.
+        {level === 'ok'
+          ? ' Should fill at the limit price.'
+          : ` Expect a partial fill and a worse stop exit. Comfortable size: up to about ${lakh(maxOk)}.`}
+      </small>
+    </div>
+  );
+}
+
 function TradePlan({ pick }) {
   const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
   const [leverage, setLeverage] = useState(() => readNum('intradayLeverage', 5));
@@ -114,6 +141,7 @@ function TradePlan({ pick }) {
           <span>≈ {inr(qty * entry, 0)} position</span>
           <span className="neg">Risk if stopped: {inr(riskRs, 0)}</span>
         </div>
+        <SizeCheck position={qty * entry} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />
       </div>
 
       <ol className="steps">

@@ -225,14 +225,21 @@ async function liveFeatures(cand) {
   const tradeInfo = quote.tradeInfo || {};
   const rows = Array.isArray(chartData?.data) ? chartData.data : [];
   const liveClose = rows.length ? Number(rows[rows.length - 1][4]) : 0;
-  return stockFeatures({
+  const candles5m = upstox5m?.length ? upstox5m : resampleTo5mCandles(rows);
+  // Rs traded in the last two closed 5-minute candles: a guide to how big a
+  // position can fill in the 10-minute entry window (backtest/liquidity_test.js)
+  const last2 = candles5m.slice(-2);
+  const recent10mCr = last2.length ? last2.reduce((a, c) => a + (c.volume || 0) * (c.close || 0), 0) / 1e7 : null;
+  const feat = stockFeatures({
     symbol: cand.symbol,
     ltp: liveClose || Number(meta.lastPrice) || cand.ltp,
     pChange: Number(meta.pChange ?? cand.pChange) || 0,
     vwap: Number(meta.averagePrice) || 0,
     totalTradedQty: Number(tradeInfo.totalTradedVolume || cand.volume) || 0,
-    candles5m: upstox5m?.length ? upstox5m : resampleTo5mCandles(rows),
+    candles5m,
   });
+  feat.recent10mCr = recent10mCr;
+  return feat;
 }
 
 // scan: { gainers, losers } payloads from ONE scan (scans are independent).
@@ -340,7 +347,10 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
           entryLimit: roundTick(f.ltp),
           entryValidMins: cfg.entryValidMins ?? 10,
         },
-        raw: { ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)) },
+        raw: {
+          ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)),
+          recent10mCr: f.recent10mCr != null ? Number(f.recent10mCr.toFixed(2)) : null,
+        },
       };
     };
 
