@@ -41,7 +41,7 @@ export function LiveRecord() {
       <div className="live-grid">
         {slots.map(([slot, s]) => (
           <div key={slot} className="live-slot">
-            <span className="label">{slot === '09:30' ? '9:30 AM' : '1:00 PM'} pick</span>
+            <span className="label">{{ '09:30': '9:30 AM pick', '13:00': '1:00 PM pick', '13:00 #2': '1:00 PM 2nd pick' }[slot] || slot}</span>
             {s.picks ? (
               <>
                 <b className={s.totalNetPct > 0 ? 'pos' : s.totalNetPct < 0 ? 'neg' : ''}>{pctTxt(s.totalNetPct)}</b>

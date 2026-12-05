@@ -42,11 +42,18 @@ export const STRATEGY = {
 // were profitable in both halves. Without the results filter, no 13:00 rule
 // (shorts or longs, 120 tested) was profitable in both halves, so on days
 // with no results-driven loser there is no 13:00 pick.
+//
+// Second pick (backtest/second_pick_test.js): the next results-driven loser
+// below VWAP did about as well as the first (+6.3% / +9.6% in the two halves,
+// +15.9% over 145 trades, 0.11%/trade, PF 1.28 vs 0.125%, PF 1.34 for #1),
+// so 13:00 can give 2 picks. The third did not (-7.3%). At 09:30 the second
+// stock lost (-8.3%, -30.4% in the recent half), so 09:30 stays at one.
 export const STRATEGY_1300 = {
   ...STRATEGY,
   requireVwapSide: true,
   slPct: 1.5,
   news: { preferResults: true, skipExDateToday: true, resultsOnly: true },
+  picks: 2,
 };
 
 // Rules per scan time (manual scans at other times use the 09:30 rules)

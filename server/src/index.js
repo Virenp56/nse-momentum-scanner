@@ -61,9 +61,9 @@ function loggedScan(forcedTime, trigger) {
   return logJob(`scan ${time}`, trigger, async () => {
     const day = await runScan(time);
     const s = day.scans.find((x) => x.time === time);
-    const p = s?.recommendations?.topPicks?.[0];
+    const ps = s?.recommendations?.topPicks || [];
     const news = s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "";
-    return { day, logText: (p ? `pick ${p.symbol} @ ${p.entry}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
+    return { day, logText: (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
   }).then((r) => r.day);
 }
 
@@ -306,8 +306,8 @@ const scanJob = (time) => async () => {
   const day = await getToday();
   if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
   const after = await runScan(time);
-  const p = after.scans.find((x) => x.time === time)?.recommendations?.topPicks?.[0];
-  return `${time} scan done: ${p ? `pick ${p.symbol} @ ${p.entry}` : "no pick"}`;
+  const ps = after.scans.find((x) => x.time === time)?.recommendations?.topPicks || [];
+  return `${time} scan done: ${ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : "no pick"}`;
 };
 
 const cronJobs = {

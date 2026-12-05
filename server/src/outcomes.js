@@ -19,6 +19,7 @@ export const COST_PCT = 0.1;
 export const BACKTEST = {
   "09:30": { avgNetPct: 0.08, pf: 1.15, fillRate: 0.99 },
   "13:00": { avgNetPct: 0.128, pf: 1.34, fillRate: 0.99 },
+  "13:00 #2": { avgNetPct: 0.11, pf: 1.28, fillRate: 0.99 },
 };
 
 const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
@@ -106,11 +107,11 @@ export async function liveRecord({ days = 250 } = {}) {
   for (const key of keys) {
     const day = await getDoc(key);
     for (const p of day ? slotPicksOf(day) : []) {
-      if (p.outcome) trades.push({ date: day.date, slot: p.pickTime, symbol: p.symbol, newsBasis: p.newsBasis ?? null, ...p.outcome });
+      if (p.outcome) trades.push({ date: day.date, slot: (p.rank || 1) > 1 ? `${p.pickTime} #${p.rank}` : p.pickTime, symbol: p.symbol, newsBasis: p.newsBasis ?? null, ...p.outcome });
     }
   }
   const slots = {};
-  for (const slot of PICK_TIMES) {
+  for (const slot of [...PICK_TIMES, "13:00 #2"]) {
     const t = trades.filter((x) => x.slot === slot && ["closed", "stopped", "not filled"].includes(x.status));
     const filled = t.filter((x) => x.status !== "not filled");
     const net = filled.map((x) => x.netPct);

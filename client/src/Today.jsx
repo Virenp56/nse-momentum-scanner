@@ -69,6 +69,7 @@ function TradePlan({ pick }) {
       <div className="trade-head">
         <div>
           <span className={`pill ${isShort ? 'loss' : 'gain'}`}>{isShort ? 'SHORT · INTRADAY' : 'BUY · INTRADAY'}</span>
+          {pick.rank > 1 && <span className="pill">2nd pick</span>}
           {pick.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
           {pick.newsBasis === 'normal' && <span className="pill">No results stock today</span>}
           <h2 className="trade-symbol">{pick.symbol}</h2>
@@ -82,6 +83,9 @@ function TradePlan({ pick }) {
 
       {pick.outcome && (
         <div className="outcome-banner"><span className="label">Result</span> <OutcomeLine outcome={pick.outcome} /></div>
+      )}
+      {pick.rank > 1 && (
+        <div className="alert soft">Taking both 1 PM picks? Split your capital between them (set Capital to half). Tested that way: +30.4% over 4 years with a smaller worst drop than #1 alone.</div>
       )}
       {high && (
         <div className="alert soft">⚠ Event today on this stock. Read the warnings below before trading.</div>
@@ -182,7 +186,7 @@ function MarketSnapshot({ onOpenBrief }) {
 // What each scan slot does (keep in sync with SLOT_STRATEGIES on the server)
 const SLOT_INFO = {
   '09:30': { title: 'Morning pick', sub: 'After the morning brief: results-driven F&O loser first, else the biggest loser' },
-  '13:00': { title: 'Afternoon pick', sub: 'Only F&O losers with results today or yesterday, below VWAP; many days have none' },
+  '13:00': { title: 'Afternoon picks', sub: 'Up to 2 F&O losers with results today or yesterday, below VWAP; many days have none' },
 };
 const fmtSlot = (t) => {
   const [h, m] = t.split(':').map(Number);

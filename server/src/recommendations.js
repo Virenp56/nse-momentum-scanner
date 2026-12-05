@@ -283,7 +283,6 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
       .sort((a, b) => order.get(a.symbol) - order.get(b.symbol));
 
     const f = passing[0];
-    const resultsDriven = !!events?.results.has(f?.symbol);
     if (!f) {
       return {
         topPicks: [],
@@ -296,52 +295,58 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
       };
     }
 
-    const reasons = [
-      events
-        ? resultsDriven
-          ? cfg.news?.resultsOnly
-            ? "Results-driven drop below VWAP: results/board meeting today or last session (this slot trades only these)"
-            : "Results-driven drop: results/board meeting today or last session (the strongest case in 4-year tests)"
-          : "No results-driven loser today: normal pick (weaker case in tests)"
-        : "Morning brief unavailable: news factors not applied",
-      `${side > 0 ? "Biggest F&O gainer" : "Biggest F&O loser"} in the ${cfg.minMovePct}-${cfg.maxMovePct}% band${resultsDriven ? " among results stocks" : ""}: ${f.pChange >= 0 ? "+" : ""}${f.pChange.toFixed(2)}% today`,
-      cfg.direction === "with-nifty"
-        ? `${niftyText}: trading with the market`
-        : `${niftyText} (no market filter)`,
-      `${side > 0 ? "Above" : "Below"} VWAP (₹${f.vwap.toFixed(1)}) by ${Math.abs(f.vwapDistPct).toFixed(2)}%`,
-      cfg.targetPct > 0
-        ? `Target ${cfg.targetPct}%, stop ${cfg.slPct}%`
-        : `No target: hold until ${cfg.squareOff}, stop ${cfg.slPct}%`,
-    ];
-    if (cfg.requireEmaTrend)
-      reasons.splice(3, 0, `5m trend aligned (EMA9 ${side > 0 ? ">" : "<"} EMA20)`);
-    if (skipped.length) reasons.push(`Skipped (ex-date today): ${skipped.join(", ")}`);
+    // cfg.picks: how many of the passing stocks to give (in rank order)
+    const buildPick = (f, rank) => {
+      const resultsDriven = !!events?.results.has(f.symbol);
+      const reasons = [
+        events
+          ? resultsDriven
+            ? cfg.news?.resultsOnly
+              ? "Results-driven drop below VWAP: results/board meeting today or last session (this slot trades only these)"
+              : "Results-driven drop: results/board meeting today or last session (the strongest case in 4-year tests)"
+            : "No results-driven loser today: normal pick (weaker case in tests)"
+          : "Morning brief unavailable: news factors not applied",
+        `${rank === 1 ? (side > 0 ? "Biggest F&O gainer" : "Biggest F&O loser") : `${side > 0 ? "Gainer" : "Loser"} #${rank}`} in the ${cfg.minMovePct}-${cfg.maxMovePct}% band${resultsDriven ? " among results stocks" : ""}: ${f.pChange >= 0 ? "+" : ""}${f.pChange.toFixed(2)}% today`,
+        cfg.direction === "with-nifty"
+          ? `${niftyText}: trading with the market`
+          : `${niftyText} (no market filter)`,
+        `${side > 0 ? "Above" : "Below"} VWAP (₹${f.vwap.toFixed(1)}) by ${Math.abs(f.vwapDistPct).toFixed(2)}%`,
+        cfg.targetPct > 0
+          ? `Target ${cfg.targetPct}%, stop ${cfg.slPct}%`
+          : `No target: hold until ${cfg.squareOff}, stop ${cfg.slPct}%`,
+      ];
+      if (rank === 2)
+        reasons.splice(1, 0, "Second pick: in 4-year tests the 2nd results-driven loser did about as well as the 1st (+0.11% vs +0.125% per trade)");
+      if (cfg.requireEmaTrend)
+        reasons.splice(3, 0, `5m trend aligned (EMA9 ${side > 0 ? ">" : "<"} EMA20)`);
+      if (skipped.length) reasons.push(`Skipped (ex-date today): ${skipped.join(", ")}`);
+      return {
+        symbol: f.symbol,
+        rank,
+        side: side > 0 ? "buy" : "sell",
+        // "results" = results-driven pick, "normal" = no results stock today,
+        // null = brief unavailable (news factors not applied)
+        newsBasis: events ? (resultsDriven ? "results" : "normal") : null,
+        signal: side > 0 ? "BUY" : "SELL (SHORT)",
+        currentChange: f.pChange,
+        reasons,
+        entry: f.ltp,
+        trade: {
+          ...tradeLevels(f.ltp, side, cfg),
+          // backtest/entry_window_test.js: a limit order at the pick price (or
+          // better), valid 10 minutes, kept the 4-year result (09:30 +65.8% vs
+          // +66.3%, 13:00 +33.8% vs +35.2%, ~99% of days filled). Entering
+          // 0.1% worse, or at market 5-10 min later, lost much of the edge.
+          entryLimit: roundTick(f.ltp),
+          entryValidMins: cfg.entryValidMins ?? 10,
+        },
+        raw: { ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)) },
+      };
+    };
 
     return {
       niftyPChange,
-      topPicks: [
-        {
-          symbol: f.symbol,
-          side: side > 0 ? "buy" : "sell",
-          // "results" = results-driven pick, "normal" = no results stock today,
-          // null = brief unavailable (news factors not applied)
-          newsBasis: events ? (resultsDriven ? "results" : "normal") : null,
-          signal: side > 0 ? "BUY" : "SELL (SHORT)",
-          currentChange: f.pChange,
-          reasons,
-          entry: f.ltp,
-          trade: {
-            ...tradeLevels(f.ltp, side, cfg),
-            // backtest/entry_window_test.js: a limit order at the pick price (or
-            // better), valid 10 minutes, kept the 4-year result (09:30 +65.8% vs
-            // +66.3%, 13:00 +33.8% vs +35.2%, ~99% of days filled). Entering
-            // 0.1% worse, or at market 5-10 min later, lost much of the edge.
-            entryLimit: roundTick(f.ltp),
-            entryValidMins: cfg.entryValidMins ?? 10,
-          },
-          raw: { ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)) },
-        },
-      ],
+      topPicks: passing.slice(0, cfg.picks || 1).map((p, i) => buildPick(p, i + 1)),
     };
   } catch (err) {
     console.error("Failed to build NSE recommendations:", err.message);

@@ -335,7 +335,7 @@ function History() {
               <b>{new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</b>
               <span className="muted">
                 {d.scans.length
-                  ? d.scans.map((s) => `${s.time} ${s.picks[0]?.symbol || '—'}`).join(' · ')
+                  ? d.scans.map((s) => `${s.time} ${s.picks.map((p) => p.symbol).join(' + ') || '—'}`).join(' · ')
                   : 'no scans'}
               </span>
               <i>{open === d.date ? '▲' : '▼'}</i>
