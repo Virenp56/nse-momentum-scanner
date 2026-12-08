@@ -24,6 +24,7 @@ export async function saveToday(data) {
     ...createEmptyDay(date),
     scans: data.scans || [],
     recommendations: data.recommendations || {},
+    failed: data.failed || {}, // slot scans that failed after retries
   };
   return setDoc(keyFor(date), day);
 }

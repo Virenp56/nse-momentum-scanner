@@ -55,15 +55,44 @@ async function runScan(forcedTime) {
   return withBrowserJob(() => runScanNow(forcedTime));
 }
 
+// Scheduled slot scans retry if NSE refuses (keeps the slot label, so a
+// retried 09:30 scan still counts as the 09:30 pick). Attempts at about
+// +0, +40 s and +100 s, well inside the 10-minute entry window. If all fail,
+// the failure is saved on the day so the Today screen can say so.
+async function runScanWithRetry(time, attempts = 3) {
+  const waits = [40000, 60000];
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const day = await runScan(time);
+      if (i) day.attempts = i + 1;
+      return day;
+    } catch (e) {
+      last = e;
+      console.warn(`[scan ${time}] attempt ${i + 1} failed: ${e.message}`);
+      if (/already in progress/.test(e.message)) break;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, waits[i] || 60000));
+    }
+  }
+  try {
+    const day = await getToday();
+    day.failed = { ...(day.failed || {}), [time]: { at: new Date().toISOString(), error: last.message.slice(0, 200), attempts } };
+    await saveToday(day);
+  } catch {}
+  throw new Error(`${last.message} (after ${attempts} attempts)`);
+}
+
 // Same, recorded in the job log (More page)
 function loggedScan(forcedTime, trigger) {
   const time = forcedTime || indiaTime();
+  const retry = trigger !== "manual" && PICK_TIMES.includes(time);
   return logJob(`scan ${time}`, trigger, async () => {
-    const day = await runScan(time);
+    const day = retry ? await runScanWithRetry(time) : await runScan(time);
     const s = day.scans.find((x) => x.time === time);
     const ps = s?.recommendations?.topPicks || [];
     const news = s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "";
-    return { day, logText: (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
+    const tries = day.attempts ? ` [attempt ${day.attempts}]` : "";
+    return { day, logText: tries + (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
   }).then((r) => r.day);
 }
 
@@ -117,6 +146,7 @@ async function runScanNow(forcedTime) {
     scanEntry.recommendations = recs;
     // Dashboard shows today's slot picks (max 2)
     day.recommendations = { topPicks: slotPicks(day.scans) };
+    if (day.failed?.[time]) delete day.failed[time];
 
     await saveToday(day);
     return day;
@@ -305,7 +335,7 @@ const scanJob = (time) => async () => {
   if (!isWeekday()) return "skipped: weekend";
   const day = await getToday();
   if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
-  const after = await runScan(time);
+  const after = await runScanWithRetry(time);
   const ps = after.scans.find((x) => x.time === time)?.recommendations?.topPicks || [];
   return `${time} scan done: ${ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : "no pick"}`;
 };

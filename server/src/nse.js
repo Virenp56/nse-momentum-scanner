@@ -117,9 +117,31 @@ export async function getSharedContext() {
   return contextPending;
 }
 
+// NSE's bot protection sometimes answers the first visit with 403 (seen on
+// 2026-12-08 at 09:30 from Render; a scan 5 minutes later worked). Retry with
+// a fresh browser and cookies after a short pause before giving up.
+async function warmupWithRetry() {
+  const waits = [0, 5000, 15000];
+  let last;
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i]) {
+      await closeBrowser(); // new browser, new cookies, new fingerprint
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+    try {
+      await warmupSessionNow();
+      if (i) console.log(`[nse] warm-up succeeded on attempt ${i + 1}`);
+      return;
+    } catch (e) {
+      last = e;
+      console.warn(`[nse] warm-up attempt ${i + 1} failed: ${e.message}`);
+    }
+  }
+  throw last;
+}
 async function warmupSession() {
   if (isWarmedUp) return;
-  warmupPending ||= warmupSessionNow().finally(() => (warmupPending = null));
+  warmupPending ||= warmupWithRetry().finally(() => (warmupPending = null));
   return warmupPending;
 }
 

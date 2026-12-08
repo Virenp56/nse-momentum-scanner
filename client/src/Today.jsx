@@ -246,7 +246,14 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
             <div className="section-heading">
               <div><h2>{info.title} · {fmtSlot(t)}</h2><span>{info.sub}</span></div>
             </div>
-            <Empty text={scan ? scan.recommendations?.note || 'No stock qualified today.' : `Appears here at ${fmtSlot(t)} on trading days.`} />
+            {!scan && day?.failed?.[t] ? (
+              <div className="alert">
+                The {fmtSlot(t)} scan failed after {day.failed[t].attempts} tries: {/403|Warmup/i.test(day.failed[t].error) ? 'NSE blocked the request (bot protection).' : day.failed[t].error}
+                {' '}No pick for this slot today. A manual scan now uses current prices, so it is not the tested {fmtSlot(t)} entry.
+              </div>
+            ) : (
+              <Empty text={scan ? scan.recommendations?.note || 'No stock qualified today.' : `Appears here at ${fmtSlot(t)} on trading days.`} />
+            )}
           </section>
         );
       })}
