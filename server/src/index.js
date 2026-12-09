@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
-import { fetchGainers, fetchLosers, withBrowserJob } from "./nse.js";
+import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse } from "./nse.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
 import crypto from "crypto";
@@ -208,6 +208,22 @@ for (const time of scanTimes) {
   cron.schedule(
     `${minute} ${hour} * * 1-5`,
     () => loggedScan(time, "schedule").catch(console.error),
+    { timezone: "Asia/Kolkata" }
+  );
+}
+
+// Pre-warm 3 minutes before each slot: open the NSE session (where the 403
+// refusals happened) at 09:27 / 12:57, retrying there, so the scan at the
+// slot time only fetches data. backtest/scan_time_test.js: the 09:30 rule is
+// very sensitive to the scan time (09:25 +41%, 09:30 +65%, 09:35 +14% over 4
+// years), so the scan itself stays exactly at the slot time.
+for (const time of scanTimes) {
+  const [hour, minute] = time.split(":").map(Number);
+  const t = hour * 60 + minute - 3;
+  cron.schedule(
+    `${t % 60} ${Math.floor(t / 60)} * * 1-5`,
+    () => logJob(`warm-up ${time}`, "schedule", () => prewarmNse(4 * 60000).then(() => "NSE session ready"))
+      .catch((e) => console.error(`[warm-up ${time}]`, e.message)),
     { timezone: "Asia/Kolkata" }
   );
 }

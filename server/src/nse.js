@@ -139,6 +139,20 @@ async function warmupWithRetry() {
   }
   throw last;
 }
+// Warm the NSE session a few minutes before a scan (the 09:30 scan uses
+// exact 09:30 prices, so the scan itself must not move; only this slow and
+// sometimes-refused step does). Resolves once the session is ready; keeps the
+// browser open for holdMs so the scan reuses it, then lets it close.
+export function prewarmNse(holdMs) {
+  let ready, failed;
+  const p = new Promise((a, b) => { ready = a; failed = b; });
+  withBrowserJob(async () => {
+    try { await warmupSession(); ready(); } catch (e) { failed(e); return; }
+    await new Promise((r) => setTimeout(r, holdMs));
+  }).catch(() => {});
+  return p;
+}
+
 async function warmupSession() {
   if (isWarmedUp) return;
   warmupPending ||= warmupWithRetry().finally(() => (warmupPending = null));
@@ -173,6 +187,8 @@ async function fetchNseApiData(apiUrl) {
   });
 
   if (!response.ok()) {
+    // refused or expired session: warm up again on the next request
+    if ([401, 403].includes(response.status())) isWarmedUp = false;
     throw new Error(
       `NSE API request failed [Status ${response.status()}]: ${apiUrl}`
     );
