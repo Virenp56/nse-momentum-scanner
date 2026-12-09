@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { Empty, Recommendation } from './components';
-import { Calculator } from './Calculator';
 import { Monthly } from './Monthly';
 import { Brief } from './Brief';
 import { Today } from './Today';
@@ -236,7 +235,6 @@ export default function App() {
             clear={clear}
           />
           <JobLog />
-          <Calculator />
         </>
       )}
 

@@ -3,6 +3,7 @@
 // position size for your capital, news / event flags and a market snapshot.
 import { useEffect, useState } from 'react';
 import { OutcomeLine } from './Outcome';
+import { TradeCalc } from './TradeCalc';
 import { api } from './api';
 import { Empty, Flags } from './components';
 
@@ -10,17 +11,6 @@ const inr = (v, d = 2) =>
   `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 const pct = (v) => (v == null || Number.isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`);
 
-function readNum(key, fallback) {
-  try {
-    const v = Number(localStorage.getItem(key));
-    return v > 0 ? v : fallback;
-  } catch {
-    return fallback;
-  }
-}
-function saveNum(key, v) {
-  try { localStorage.setItem(key, String(v)); } catch { /* ignore */ }
-}
 
 // IST market phase for the status strip
 function marketPhase() {
@@ -70,15 +60,14 @@ function SizeCheck({ position, recentCr, dayCr }) {
 }
 
 function TradePlan({ pick }) {
-  const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
-  const [leverage, setLeverage] = useState(() => readNum('intradayLeverage', 5));
   const [showWhy, setShowWhy] = useState(false);
+  const [mine, setMine] = useState(null); // numbers from the calculator
   const isShort = pick.side === 'sell';
   const entry = Number(pick.entry || pick.raw?.ltp || 0);
-  const stop = Number(pick.trade?.stopLossPrice || 0);
-  const target = pick.trade?.targetPrice;
-  const qty = entry > 0 ? Math.floor((capital * leverage) / entry) : 0;
-  const riskRs = qty * Math.abs(stop - entry);
+  const recStop = Number(pick.trade?.stopLossPrice || 0);
+  const stop = mine?.stop || recStop;
+  const target = mine ? mine.target : pick.trade?.targetPrice;
+  const qty = mine?.qty || 0;
   const exitBy = pick.trade?.squareOff || '15:15';
   // A results meeting is the REASON for a results-driven pick, not a warning
   const isResultsFlag = (f) => /^Results/.test(f.text);
@@ -122,28 +111,21 @@ function TradePlan({ pick }) {
 
       <div className="level-grid">
         <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><small className="sub">till {until}</small></div>
-        <div><small>Stop-loss</small><b className="neg">{inr(stop)}</b></div>
-        <div><small>{target ? 'Target' : 'Exit by'}</small><b>{target ? inr(target) : exitBy}</b></div>
+        <div><small>Stop-loss</small><b className="neg">{inr(recStop)}</b></div>
+        <div><small>{pick.trade?.targetPrice ? 'Target' : 'Exit by'}</small><b>{pick.trade?.targetPrice ? inr(pick.trade.targetPrice) : exitBy}</b></div>
       </div>
 
-      <div className="sizing">
-        <label>
-          <span>Capital ₹</span>
-          <input inputMode="numeric" value={capital || ''} aria-label="Capital in rupees"
-            onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9]/g, '')) || 0; setCapital(v); saveNum('intradayCapital', v); }} />
-        </label>
-        <label>
-          <span>Leverage ×</span>
-          <input inputMode="decimal" value={leverage || ''} aria-label="Leverage"
-            onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, '')) || 0; setLeverage(v); saveNum('intradayLeverage', v); }} />
-        </label>
-        <div className="sizing-out">
-          <span><b>{qty}</b> shares</span>
-          <span>≈ {inr(qty * entry, 0)} position</span>
-          <span className="neg">Risk if stopped: {inr(riskRs, 0)}</span>
-        </div>
-        <SizeCheck position={qty * entry} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />
-      </div>
+      <h3 className="calc-title">Your trade</h3>
+      <TradeCalc side={pick.side} entry={limit} slPct={pick.trade?.stopLossPct} targetPct={pick.trade?.targetPct || 0} onChange={setMine}>
+        {(c) => (
+          <>
+            {c.stop && Math.abs(c.stop - recStop) >= 0.05 && (
+              <div className="alert soft">Your stop {inr(c.stop)} differs from the tested stop {inr(recStop)} (the tested rule keeps the stop {pick.trade?.stopLossPct}% from the pick price).</div>
+            )}
+            <SizeCheck position={c.position} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />
+          </>
+        )}
+      </TradeCalc>
 
       <ol className="steps">
         <li>
@@ -152,7 +134,7 @@ function TradePlan({ pick }) {
         </li>
         <li>Keep the order open until <b>{until}</b> ({validMins} min after the pick was made). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
         <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
-        <li>{target ? <>Book profit at <b>{inr(target)}</b>, or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
+        <li>{target ? <>Book profit at <b>{inr(target)}</b> (your target), or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
       </ol>
 
       <button className="link-button" onClick={() => setShowWhy(!showWhy)}>
@@ -287,6 +269,13 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
           </section>
         );
       })}
+
+      {!picks.length && (
+        <section className="card">
+          <div className="section-heading"><div><h2>Trade calculator</h2><span>No pick yet today: enter any trade to size it</span></div></div>
+          <TradeCalc allowSide side="sell" slPct={0.75} />
+        </section>
+      )}
 
       <MarketSnapshot onOpenBrief={onOpenBrief} />
       {guide}

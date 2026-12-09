@@ -1,0 +1,121 @@
+// src/TradeCalc.jsx
+// Trade calculator for the Today tab: actual entry price, stop-loss %, optional
+// target %, capital and leverage -> quantity, stop / target prices and the
+// rupee result at each, after intraday charges. Works for shorts and buys.
+import { useEffect, useMemo, useState } from 'react';
+
+const roundTick = (v) => Math.round(v / 0.05) * 0.05; // NSE tick ₹0.05
+const inr = (v, d = 2) =>
+  v == null || Number.isNaN(v) ? '—' : `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+const signed = (v) => `${v >= 0 ? '+' : '−'}${inr(Math.abs(v), 0)}`;
+
+function readNum(key, fallback) {
+  try { const v = Number(localStorage.getItem(key)); return v > 0 ? v : fallback; } catch { return fallback; }
+}
+function saveNum(key, v) {
+  try { localStorage.setItem(key, String(v)); } catch { /* ignore */ }
+}
+
+// NSE intraday equity (MIS) charges for a round trip, approximate:
+//   brokerage ₹20 or 0.05% per order, whichever is lower (discount-broker style)
+//   STT 0.025% on the SELL leg, stamp duty 0.003% on the BUY leg,
+//   exchange 0.00297% + SEBI ₹10/crore on both legs, GST 18% on
+//   brokerage + exchange + SEBI.
+// For a short the SELL leg is the entry and the BUY leg is the exit.
+export function intradayCharges(sellValue, buyValue) {
+  const brokerage = Math.min(20, sellValue * 0.0005) + Math.min(20, buyValue * 0.0005);
+  const stt = sellValue * 0.00025;
+  const stamp = buyValue * 0.00003;
+  const exchange = (sellValue + buyValue) * 0.0000297;
+  const sebi = (sellValue + buyValue) * 0.000001;
+  const gst = (brokerage + exchange + sebi) * 0.18;
+  return brokerage + stt + stamp + exchange + sebi + gst;
+}
+
+const num = (s) => { const v = Number(String(s).replace(/[^0-9.]/g, '')); return v > 0 ? v : 0; };
+
+// Props: side 'sell'|'buy'; entry, slPct, targetPct = defaults (from the pick);
+// allowSide shows a Short/Buy switch (standalone use); onChange gets
+// { qty, entry, stop, target } so the card's steps use the same numbers.
+export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: defSl, targetPct: defTgt, allowSide = false, onChange, children }) {
+  const [side, setSide] = useState(sideProp);
+  const [entryS, setEntryS] = useState(defEntry ? String(defEntry) : '');
+  const [slS, setSlS] = useState(defSl ? String(defSl) : '');
+  const [tgtS, setTgtS] = useState(defTgt ? String(defTgt) : '');
+  const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
+  const [leverage, setLeverage] = useState(() => readNum('intradayLeverage', 5));
+
+  const c = useMemo(() => {
+    const entry = num(entryS), sl = num(slS), tgt = num(tgtS);
+    const isShort = side === 'sell';
+    if (!(entry > 0)) return null;
+    const qty = Math.floor((capital * (leverage || 1)) / entry);
+    const position = qty * entry;
+    const stop = sl > 0 ? roundTick(entry * (1 + (isShort ? sl : -sl) / 100)) : null;
+    const target = tgt > 0 ? roundTick(entry * (1 + (isShort ? -tgt : tgt) / 100)) : null;
+    const result = (exit) => {
+      const gross = (isShort ? entry - exit : exit - entry) * qty;
+      const charges = isShort ? intradayCharges(entry * qty, exit * qty) : intradayCharges(exit * qty, entry * qty);
+      return { gross, charges, net: gross - charges };
+    };
+    return {
+      entry, qty, position, margin: leverage ? position / leverage : position, stop, target,
+      atStop: stop ? result(stop) : null,
+      atTarget: target ? result(target) : null,
+      perPct: position / 100,
+      breakevenPct: position ? (result(entry).charges / position) * 100 : 0,
+    };
+  }, [entryS, slS, tgtS, capital, leverage, side]);
+
+  useEffect(() => {
+    onChange?.(c ? { qty: c.qty, entry: c.entry, stop: c.stop, target: c.target } : null);
+  }, [c?.qty, c?.entry, c?.stop, c?.target]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const field = (label, value, set, opts = {}) => (
+    <label className="calc-field">
+      <span>{label}</span>
+      <input inputMode="decimal" value={value} placeholder={opts.placeholder || ''} aria-label={label}
+        onChange={(e) => { set(e.target.value.replace(/[^0-9.]/g, '')); opts.after?.(e.target.value); }} />
+      {opts.hint && <small>{opts.hint}</small>}
+    </label>
+  );
+
+  return (
+    <div className="trade-calc">
+      {allowSide && (
+        <div className="calc-side" role="group" aria-label="Trade direction">
+          <button className={side === 'sell' ? 'on short' : ''} onClick={() => setSide('sell')}>Short</button>
+          <button className={side === 'buy' ? 'on long' : ''} onClick={() => setSide('buy')}>Buy</button>
+        </div>
+      )}
+      <div className="calc-inputs">
+        {field('Actual entry ₹', entryS, setEntryS, { placeholder: 'fill price', hint: defEntry ? `recommended ${inr(defEntry)}` : null })}
+        {field('Stop-loss %', slS, setSlS, { hint: defSl ? `tested ${defSl}%` : null })}
+        {field('Target %', tgtS, setTgtS, { placeholder: 'none', hint: 'tested: no target' })}
+        {field('Capital ₹', capital ? String(capital) : '', (v) => { const n = num(v); setCapital(n); saveNum('intradayCapital', n); })}
+        {field('Leverage ×', leverage ? String(leverage) : '', (v) => { const n = num(v); setLeverage(n); saveNum('intradayLeverage', n); })}
+      </div>
+
+      {c ? (
+        <div className="calc-out">
+          <div className="calc-row"><span>Quantity</span><b>{c.qty} shares</b></div>
+          <div className="calc-row"><span>Position · margin used</span><b>{inr(c.position, 0)} · {inr(c.margin, 0)}</b></div>
+          <div className="calc-row"><span>Stop-loss price</span><b className="neg">{c.stop ? inr(c.stop) : '—'}</b></div>
+          {c.atStop && (
+            <div className="calc-row"><span>If stopped <small>(gross {signed(c.atStop.gross)}, charges {inr(c.atStop.charges, 0)})</small></span><b className="neg">{signed(c.atStop.net)}</b></div>
+          )}
+          <div className="calc-row"><span>Target price</span><b className="pos">{c.target ? inr(c.target) : 'none · hold to 15:15'}</b></div>
+          {c.atTarget && (
+            <div className="calc-row"><span>If target hit <small>(gross {signed(c.atTarget.gross)}, charges {inr(c.atTarget.charges, 0)})</small></span><b className={c.atTarget.net >= 0 ? 'pos' : 'neg'}>{signed(c.atTarget.net)}</b></div>
+          )}
+          <div className="calc-row"><span>Each 1% move</span><b>{inr(c.perPct, 0)}</b></div>
+          <div className="calc-row"><span>Break-even move (covers charges)</span><b>{c.breakevenPct.toFixed(3)}%</b></div>
+          {children?.(c)}
+        </div>
+      ) : (
+        <p className="muted calc-empty">Enter the entry price to calculate.</p>
+      )}
+      <small className="muted calc-note">Charges are approximate (₹20 or 0.05% brokerage per order, STT, exchange, SEBI, stamp duty, GST); check your broker’s contract note.</small>
+    </div>
+  );
+}

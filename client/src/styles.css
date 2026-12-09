@@ -2035,3 +2035,24 @@ footer {
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(80, 140, 255, 0.3); border-top-color: rgb(80, 140, 255); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* Today-tab trade calculator */
+.calc-title { margin: 14px 0 6px; font-size: 15px; }
+.trade-calc { display: grid; gap: 10px; }
+.calc-side { display: inline-flex; gap: 6px; }
+.calc-side button { padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(128, 128, 128, 0.35); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.calc-side button.on.short { background: rgba(220, 60, 60, 0.18); border-color: rgba(220, 60, 60, 0.6); }
+.calc-side button.on.long { background: rgba(46, 158, 91, 0.18); border-color: rgba(46, 158, 91, 0.6); }
+.calc-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.calc-field { display: grid; gap: 3px; font-size: 12px; min-width: 0; align-content: start; }
+.calc-field input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 10px; border: 1px solid rgba(128, 128, 128, 0.3); background: rgba(128, 128, 128, 0.08); color: inherit; font: inherit; font-size: 16px; }
+.calc-field small { opacity: 0.7; font-size: 11px; }
+.calc-out { display: grid; gap: 2px; padding: 8px 12px; border-radius: 12px; background: rgba(128, 128, 128, 0.08); }
+.calc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(128, 128, 128, 0.15); font-size: 13px; }
+.calc-row:last-of-type { border-bottom: 0; }
+.calc-row span { min-width: 0; }
+.calc-row small { display: block; opacity: 0.7; font-size: 11px; }
+.calc-row b { white-space: nowrap; }
+.calc-note { font-size: 11px; }
+.calc-empty { margin: 0; }
+@media (min-width: 640px) { .calc-inputs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
