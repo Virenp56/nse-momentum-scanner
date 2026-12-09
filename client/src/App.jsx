@@ -61,6 +61,7 @@ export default function App() {
   const [scanStatus, setScanStatus] = useState('');
   const [error, setError] = useState('');
   const [time, setTime] = useState(clock());
+  const [serverScan, setServerScan] = useState(null); // live scan status from the server
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -87,6 +88,24 @@ export default function App() {
     return () => clearInterval(interval);
   }, [refresh]);
 
+  // Poll the server's scan status: show progress while a scan runs and
+  // reload the day as soon as it finishes.
+  useEffect(() => {
+    let wasRunning = false, stop = false, timer;
+    const poll = async () => {
+      try {
+        const r = await api.get('/status');
+        const s = r.data?.scan || null;
+        setServerScan(s);
+        if (wasRunning && !s?.running) refresh();
+        wasRunning = !!s?.running;
+      } catch { /* server asleep or restarting: try again */ }
+      if (!stop) timer = setTimeout(poll, document.hidden ? 30000 : wasRunning ? 3000 : 15000);
+    };
+    poll();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [refresh]);
+
   const manualScan = async () => {
     setBusy(true);
     setScanStatus('Fetching live NSE market data…');
@@ -96,7 +115,8 @@ export default function App() {
       setScanStatus('Running technical evaluation & RSI/EMA…');
       await refresh();
     } catch (e) {
-      setError(e.response?.data?.error || 'Scan failed.');
+      const msg = e.response?.data?.error || 'Scan failed.';
+      setError(/already in progress/.test(msg) ? 'A scan is already running on the server. Wait for it to finish (it retries by itself); do not restart the server.' : msg);
     } finally {
       setBusy(false);
       setScanStatus('');
@@ -202,13 +222,14 @@ export default function App() {
           scanTimes={NSE_SCAN_TIMES}
           onOpenBrief={() => setPage('brief')}
           guide={<StrategyGuide />}
+          serverScan={serverScan}
         />
       ) : page === 'history' ? (
         <History />
       ) : (
         <>
           <Settings
-            busy={busy}
+            busy={busy || !!serverScan?.running}
             manualScan={manualScan}
             analyse={analyse}
             exportJson={exportJson}

@@ -222,7 +222,34 @@ const fmtSlot = (t) => {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
 
-export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guide }) {
+// Live progress of a scan running on the server (from GET /api/status)
+function ScanProgress({ scan }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  if (!scan?.running) return null;
+  const secs = (iso) => Math.max(0, Math.round((new Date(iso) - Date.now()) / 1000));
+  const since = Math.max(0, Math.round((Date.now() - new Date(scan.startedAt)) / 1000));
+  const label = PICK_SLOTS.includes(scan.slot) ? `${fmtSlot(scan.slot)} scan` : `Manual scan (${scan.slot})`;
+  const blocked = scan.lastError && /403|Warmup|blocked/i.test(scan.lastError);
+  return (
+    <section className="card scan-progress">
+      <div className="scan-progress-head">
+        <span className="spinner" aria-hidden="true" />
+        <b>{label} running</b>
+        <span className="muted">{since}s</span>
+      </div>
+      <small>
+        Attempt {scan.attempt} of {scan.maxAttempts}
+        {scan.waitingUntil ? ` · next try in ${secs(scan.waitingUntil)}s` : ''}
+        {scan.lastError ? ` · last try: ${blocked ? 'NSE blocked the request' : scan.lastError}` : ''}
+      </small>
+      <small className="muted">It retries by itself, then catches up 3 and 7 minutes after the slot. Please don’t restart the server or start a manual scan.</small>
+    </section>
+  );
+}
+const PICK_SLOTS = ['09:30', '13:00'];
+
+export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guide, serverScan }) {
   const phase = marketPhase();
   const picks = Array.isArray(recommendations?.topPicks) ? recommendations.topPicks : [];
 
@@ -236,6 +263,8 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
           {scanTimes.map((t) => `${t} ${day?.scans?.some((s) => s.time === t) ? '✓' : '·'}`).join('  ')}
         </span>
       </div>
+
+      <ScanProgress scan={serverScan} />
 
       {scanTimes.map((t) => {
         const scan = day?.scans?.find((s) => s.time === t);

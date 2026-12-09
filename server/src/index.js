@@ -55,14 +55,31 @@ async function runScan(forcedTime) {
   return withBrowserJob(() => runScanNow(forcedTime));
 }
 
+// Live scan status for the app (GET /api/status): which scan is running,
+// which attempt, and when the next retry starts, so nobody restarts the
+// server mid-scan (that is what wiped the 09:30 scan on 2026-12-09).
+const scanState = { running: false, slot: null, trigger: null, startedAt: null, attempt: 0, maxAttempts: 0, waitingUntil: null, lastError: null, last: null };
+
 // Scheduled slot scans retry if NSE refuses (keeps the slot label, so a
 // retried 09:30 scan still counts as the 09:30 pick). Attempts at about
 // +0, +40 s and +100 s, well inside the 10-minute entry window. If all fail,
 // the failure is saved on the day so the Today screen can say so.
-async function runScanWithRetry(time, attempts = 3) {
+async function runScanWithRetry(time, attempts = 3, trigger = "external") {
+  // owns the status unless a caller (loggedScan) already set it
+  const owner = !scanState.running;
+  if (owner) Object.assign(scanState, { running: true, slot: time, trigger, startedAt: new Date().toISOString(), attempt: 1, maxAttempts: attempts, waitingUntil: null, lastError: null });
+  try {
+    return await runScanWithRetryNow(time, attempts);
+  } finally {
+    if (owner) Object.assign(scanState, { running: false, waitingUntil: null });
+  }
+}
+async function runScanWithRetryNow(time, attempts) {
   const waits = [40000, 60000];
   let last;
   for (let i = 0; i < attempts; i++) {
+    scanState.attempt = i + 1;
+    scanState.waitingUntil = null;
     try {
       const day = await runScan(time);
       if (i) day.attempts = i + 1;
@@ -72,7 +89,12 @@ async function runScanWithRetry(time, attempts = 3) {
       console.warn(`[scan ${time}] attempt ${i + 1} failed: ${e.message}`);
       (runScanWithRetry.errors ||= []).push(`attempt ${i + 1}: ${e.message.slice(0, 80)}`);
       if (/already in progress/.test(e.message)) break;
-      if (i < attempts - 1) await new Promise((r) => setTimeout(r, waits[i] || 60000));
+      scanState.lastError = e.message.slice(0, 160);
+      if (i < attempts - 1) {
+        const wait = waits[i] || 60000;
+        scanState.waitingUntil = new Date(Date.now() + wait).toISOString();
+        await new Promise((r) => setTimeout(r, wait));
+      }
     }
   }
   try {
@@ -88,6 +110,7 @@ function loggedScan(forcedTime, trigger) {
   const time = forcedTime || indiaTime();
   const retry = trigger !== "manual" && PICK_TIMES.includes(time);
   if (retry) slotInFlight.add(time);
+  Object.assign(scanState, { running: true, slot: time, trigger, startedAt: new Date().toISOString(), attempt: 1, maxAttempts: retry ? 3 : 1, waitingUntil: null, lastError: null });
   return logJob(`scan ${time}`, trigger, async () => {
     const day = retry ? await runScanWithRetry(time) : await runScan(time);
     const s = day.scans.find((x) => x.time === time);
@@ -96,7 +119,16 @@ function loggedScan(forcedTime, trigger) {
     const tries = day.attempts ? ` [attempt ${day.attempts}; ${(runScanWithRetry.errors || []).join("; ")}]` : "";
     runScanWithRetry.errors = [];
     return { day, logText: tries + (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
-  }).then((r) => r.day).finally(() => retry && slotInFlight.delete(time));
+  }).then((r) => {
+    scanState.last = { slot: time, ok: true, at: new Date().toISOString() };
+    return r.day;
+  }, (e) => {
+    scanState.last = { slot: time, ok: false, at: new Date().toISOString(), error: e.message.slice(0, 160) };
+    throw e;
+  }).finally(() => {
+    if (retry) slotInFlight.delete(time);
+    Object.assign(scanState, { running: false, waitingUntil: null });
+  });
 }
 const slotInFlight = new Set(); // slot scans running or waiting between retries
 
@@ -225,6 +257,8 @@ app.get("/api/results", async (_, res, next) => {
     next(e);
   }
 });
+
+app.get("/api/status", (_, res) => res.json({ scan: scanState, serverStartedAt: serverStartedAt, now: new Date().toISOString() }));
 
 // Recent job runs (scans, brief, monthly) with trigger, duration and result
 app.get("/api/jobs", async (req, res, next) => {
