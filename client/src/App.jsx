@@ -279,7 +279,7 @@ function JobLog() {
   }, []);
   useEffect(load, [load]);
   const when = (iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  const by = { schedule: 'auto', external: 'cron-job.org', manual: 'manual' };
+  const by = { schedule: 'auto', external: 'cron-job.org', manual: 'manual', 'catch-up': 'auto catch-up', system: 'server' };
   return (
     <section className="card job-log">
       <div className="section-title">
@@ -293,7 +293,7 @@ function JobLog() {
           {jobs.map((j, i) => (
             <li key={i} className={j.ok ? '' : 'failed'}>
               <div><b>{j.job}</b> <span className="muted">· {by[j.trigger] || j.trigger} · {when(j.start)} IST · {Math.round(j.ms / 1000)}s</span></div>
-              <small className={j.ok ? '' : 'neg'}>{j.ok ? j.result : `Failed: ${j.error}`}</small>
+              <small className={j.ok ? '' : 'neg'}>{j.ok ? j.result : `Failed: ${j.error}`}{j.rssMB ? ` · ${j.rssMB} MB` : ''}</small>
             </li>
           ))}
         </ul>

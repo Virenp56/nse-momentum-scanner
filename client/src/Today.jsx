@@ -88,7 +88,7 @@ function TradePlan({ pick }) {
   // price or better, valid 10 minutes; not filled -> no trade.
   const limit = Number(pick.trade?.entryLimit || entry);
   const validMins = pick.trade?.entryValidMins || 10;
-  const until = addMins(pick.pickTime || '09:30', validMins);
+  const until = pick.trade?.entryUntil || addMins(pick.pickTime || '09:30', validMins);
   const nc = pick.newsCheck;
 
   return (
@@ -97,6 +97,7 @@ function TradePlan({ pick }) {
         <div>
           <span className={`pill ${isShort ? 'loss' : 'gain'}`}>{isShort ? 'SHORT · INTRADAY' : 'BUY · INTRADAY'}</span>
           {pick.rank > 1 && <span className="pill">2nd pick</span>}
+          {pick.lateMins >= 2 && <span className="pill">Made {pick.scannedAt} ({pick.lateMins} min late)</span>}
           {pick.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
           {pick.newsBasis === 'normal' && <span className="pill">No results stock today</span>}
           <h2 className="trade-symbol">{pick.symbol}</h2>
@@ -149,7 +150,7 @@ function TradePlan({ pick }) {
           Place a <b>LIMIT {isShort ? 'SELL' : 'BUY'}</b> for <b>{qty || '—'} {pick.symbol}</b> (intraday / MIS) at <b>{inr(limit)}</b>.
           It fills at {inr(limit)} or {isShort ? 'higher' : 'lower'}. Never {isShort ? 'sell below' : 'buy above'} {inr(limit)}.
         </li>
-        <li>Keep the order open until <b>{until}</b> ({validMins} min after the {at} pick). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
+        <li>Keep the order open until <b>{until}</b> ({validMins} min after the pick was made). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
         <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
         <li>{target ? <>Book profit at <b>{inr(target)}</b>, or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
       </ol>

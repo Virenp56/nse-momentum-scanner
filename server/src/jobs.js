@@ -18,6 +18,15 @@ async function record(entry) {
   return queue;
 }
 
+const rss = () => Math.round(process.memoryUsage().rss / 1e6); // node only, MB
+
+// A "server start" line, so restarts (e.g. Render killing the instance for
+// memory) show up in the log between jobs.
+export const serverStartedAt = new Date().toISOString();
+export function logServerStart() {
+  return record({ job: "server start", trigger: "system", start: serverStartedAt, ms: 0, ok: true, result: `node ${process.version}`, rssMB: rss() });
+}
+
 // Runs fn and logs { job, trigger, start, ms, ok, result|error }.
 // trigger: "schedule" (in-process cron), "external" (cron-job.org), "manual".
 export async function logJob(job, trigger, fn) {
@@ -25,10 +34,10 @@ export async function logJob(job, trigger, fn) {
   try {
     const out = await fn();
     const result = typeof out === "string" ? out : out?.logText || "done";
-    await record({ job, trigger, start: start.toISOString(), ms: Date.now() - start, ok: true, result });
+    await record({ job, trigger, start: start.toISOString(), ms: Date.now() - start, ok: true, result, rssMB: rss() });
     return out;
   } catch (e) {
-    await record({ job, trigger, start: start.toISOString(), ms: Date.now() - start, ok: false, error: String(e.message || e).slice(0, 200) });
+    await record({ job, trigger, start: start.toISOString(), ms: Date.now() - start, ok: false, error: String(e.message || e).slice(0, 200), rssMB: rss() });
     throw e;
   }
 }

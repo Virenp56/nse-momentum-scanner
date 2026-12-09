@@ -16,7 +16,7 @@ import {
 } from "./monthly.js";
 import { MONTHLY } from "./strategyConfig.js";
 import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
-import { logJob, getJobs } from "./jobs.js";
+import { logJob, getJobs, logServerStart, serverStartedAt } from "./jobs.js";
 import { evaluateOutcomes, liveRecord } from "./outcomes.js";
 
 const app = express();
@@ -70,6 +70,7 @@ async function runScanWithRetry(time, attempts = 3) {
     } catch (e) {
       last = e;
       console.warn(`[scan ${time}] attempt ${i + 1} failed: ${e.message}`);
+      (runScanWithRetry.errors ||= []).push(`attempt ${i + 1}: ${e.message.slice(0, 80)}`);
       if (/already in progress/.test(e.message)) break;
       if (i < attempts - 1) await new Promise((r) => setTimeout(r, waits[i] || 60000));
     }
@@ -86,15 +87,18 @@ async function runScanWithRetry(time, attempts = 3) {
 function loggedScan(forcedTime, trigger) {
   const time = forcedTime || indiaTime();
   const retry = trigger !== "manual" && PICK_TIMES.includes(time);
+  if (retry) slotInFlight.add(time);
   return logJob(`scan ${time}`, trigger, async () => {
     const day = retry ? await runScanWithRetry(time) : await runScan(time);
     const s = day.scans.find((x) => x.time === time);
     const ps = s?.recommendations?.topPicks || [];
     const news = s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "";
-    const tries = day.attempts ? ` [attempt ${day.attempts}]` : "";
+    const tries = day.attempts ? ` [attempt ${day.attempts}; ${(runScanWithRetry.errors || []).join("; ")}]` : "";
+    runScanWithRetry.errors = [];
     return { day, logText: tries + (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
-  }).then((r) => r.day);
+  }).then((r) => r.day).finally(() => retry && slotInFlight.delete(time));
 }
+const slotInFlight = new Set(); // slot scans running or waiting between retries
 
 async function runScanNow(forcedTime) {
   if (scanning) throw new Error("A scan is already in progress.");
@@ -135,7 +139,18 @@ async function runScanNow(forcedTime) {
     scanEntry.newsCheck = news?.check || { at: new Date().toISOString(), source: "none", errors: ["news check failed"] };
     const recs = await buildRecommendations(scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news });
     if (PICK_TIMES.includes(time)) {
-      recs.topPicks.forEach((p) => (p.pickTime = time));
+      // A slot scan can run late (retries, catch-up after a restart): the
+      // 10-minute entry window starts when the pick is actually made.
+      const [h, m] = indiaTime().split(":").map(Number);
+      const [sh, sm] = time.split(":").map(Number);
+      const lateMins = Math.max(0, h * 60 + m - (sh * 60 + sm));
+      recs.topPicks.forEach((p) => {
+        p.pickTime = time;
+        p.scannedAt = indiaTime();
+        p.lateMins = lateMins;
+        const until = h * 60 + m + (p.trade?.entryValidMins ?? 10);
+        if (p.trade) p.trade.entryUntil = `${Math.floor(until / 60)}:${String(until % 60).padStart(2, "0")}`;
+      });
     }
     // Risk flags (events today). Flags only warn: the tested rules are not changed.
     recs.topPicks.forEach((p) => {
@@ -165,7 +180,29 @@ for (const time of scanTimes) {
   );
 }
 
-app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind() }));
+// Catch-up: if a slot scan is missing a few minutes after its time (the
+// process was restarted mid-scan, or every retry failed), run it again,
+// still as that slot. Seen on 2026-12-09: the 09:30 scan vanished from the
+// log and only a manual scan at 09:33 produced a pick.
+for (const time of scanTimes) {
+  const [hour, minute] = time.split(":").map(Number);
+  for (const after of [3, 7]) {
+    const t = hour * 60 + minute + after;
+    cron.schedule(
+      `${t % 60} ${Math.floor(t / 60)} * * 1-5`,
+      async () => {
+        if (scanning || slotInFlight.has(time)) return;
+        const day = await getToday().catch(() => null);
+        if (!day || day.scans?.some((s) => s.time === time)) return;
+        loggedScan(time, "catch-up").catch((e) => console.error(`[catch-up ${time}]`, e.message));
+      },
+      { timezone: "Asia/Kolkata" }
+    );
+  }
+}
+
+app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind(), startedAt: serverStartedAt }));
+logServerStart().catch(() => {});
 
 // ---- Live track record ---------------------------------------------------------
 // 15:20 IST: replay today's picks on the day's candles (fill / stop / 15:15
