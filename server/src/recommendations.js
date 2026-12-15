@@ -247,17 +247,22 @@ async function liveFeatures(cand) {
 // cfg: the rules for this scan slot (SLOT_STRATEGIES in strategyConfig.js)
 // news: brief-shaped event lists from scanNews(), taken at scan time; when
 // not given, the saved morning brief is used.
-export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news } = {}) {
+// features: Map symbol -> features already computed (Upstox backup scan);
+// then no NSE quote / index calls are made.
+export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news, features = null } = {}) {
   try {
-    const indices = await fetchAllIndices().catch(() => []);
-    const niftyRow = (indices || []).find(
-      (i) => (i?.index || i?.indexSymbol || "").trim() === "NIFTY 50"
-    );
-    if (!niftyRow) return { topPicks: [], note: "NIFTY 50 data unavailable" };
-    const niftyPChange = Number(niftyRow.percentChange ?? niftyRow.pChange) || 0;
+    let niftyPChange = null;
+    if (!features) {
+      const indices = await fetchAllIndices().catch(() => []);
+      const niftyRow = (indices || []).find((i) => (i?.index || i?.indexSymbol || "").trim() === "NIFTY 50");
+      if (niftyRow) niftyPChange = Number(niftyRow.percentChange ?? niftyRow.pChange) || 0;
+    }
+    // NIFTY only matters for the "with-nifty" direction; the live short
+    // rules do not use it, so a missing index no longer blocks the pick.
+    if (niftyPChange == null && cfg.direction === "with-nifty") return { topPicks: [], note: "NIFTY 50 data unavailable" };
 
-    const side = marketSide(niftyPChange, cfg);
-    const niftyText = `NIFTY ${niftyPChange >= 0 ? "+" : ""}${niftyPChange.toFixed(2)}%`;
+    const side = marketSide(niftyPChange ?? 0, cfg);
+    const niftyText = niftyPChange == null ? "NIFTY n/a" : `NIFTY ${niftyPChange >= 0 ? "+" : ""}${niftyPChange.toFixed(2)}%`;
     if (side === 0) {
       return {
         topPicks: [],
@@ -282,7 +287,7 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
     const { ordered, skipped } = orderWithNews(inBand, events, cfg);
     const ranked = ordered.slice(0, cfg.maxCandidates);
 
-    const feats = await mapLimit(ranked, 3, (c) => liveFeatures(c));
+    const feats = features ? ranked.map((c) => features.get(c.symbol) || null) : await mapLimit(ranked, 3, (c) => liveFeatures(c));
     const order = new Map(ranked.map((c, i) => [c.symbol, i]));
     const passing = feats
       .filter(Boolean)

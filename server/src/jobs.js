@@ -27,6 +27,11 @@ export function logServerStart() {
   return record({ job: "server start", trigger: "system", start: serverStartedAt, ms: 0, ok: true, result: `node ${process.version}`, rssMB: rss() });
 }
 
+// A single line in the log (progress notes: "started", failed attempts).
+export function logNote(job, trigger, text, ok = true) {
+  return record({ job, trigger, start: new Date().toISOString(), ms: 0, ok, result: ok ? text : undefined, error: ok ? undefined : text, rssMB: rss() });
+}
+
 // Runs fn and logs { job, trigger, start, ms, ok, result|error }.
 // trigger: "schedule" (in-process cron), "external" (cron-job.org), "manual".
 export async function logJob(job, trigger, fn) {

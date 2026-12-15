@@ -3,7 +3,8 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
-import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse } from "./nse.js";
+import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser } from "./nse.js";
+import { upstoxLosers, prefetchPrevCloses } from "./upstoxScan.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
 import crypto from "crypto";
@@ -16,7 +17,15 @@ import {
 } from "./monthly.js";
 import { MONTHLY } from "./strategyConfig.js";
 import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
-import { logJob, getJobs, logServerStart, serverStartedAt } from "./jobs.js";
+import { logJob, getJobs, logServerStart, serverStartedAt, logNote } from "./jobs.js";
+
+const withTimeout = (p, ms, label) => Promise.race([
+  p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)),
+]);
+// Set when NSE refuses the pre-scan warm-up or a scan's list request; for 15
+// minutes after that, scans go straight to the Upstox backup.
+let nseBlockedAt = 0;
+let scanToken = 0; // a timed-out attempt must not save its (late) result
 import { evaluateOutcomes, liveRecord } from "./outcomes.js";
 
 const app = express();
@@ -81,12 +90,19 @@ async function runScanWithRetryNow(time, attempts) {
     scanState.attempt = i + 1;
     scanState.waitingUntil = null;
     try {
-      const day = await runScan(time);
+      const day = await withTimeout(runScan(time), 180000, "scan attempt");
       if (i) day.attempts = i + 1;
       return day;
     } catch (e) {
       last = e;
       console.warn(`[scan ${time}] attempt ${i + 1} failed: ${e.message}`);
+      if (/scan attempt timed out/.test(e.message)) {
+        // abandon the stuck attempt: free the scan lock and the browser
+        scanToken++;
+        scanning = false;
+        await resetBrowser().catch(() => {});
+      }
+      logNote(`scan ${time}`, scanState.trigger || "schedule", `attempt ${i + 1} failed: ${e.message.slice(0, 140)}`, false).catch(() => {});
       (runScanWithRetry.errors ||= []).push(`attempt ${i + 1}: ${e.message.slice(0, 80)}`);
       if (/already in progress/.test(e.message)) break;
       scanState.lastError = e.message.slice(0, 160);
@@ -111,11 +127,12 @@ function loggedScan(forcedTime, trigger) {
   const retry = trigger !== "manual" && PICK_TIMES.includes(time);
   if (retry) slotInFlight.add(time);
   Object.assign(scanState, { running: true, slot: time, trigger, startedAt: new Date().toISOString(), attempt: 1, maxAttempts: retry ? 3 : 1, waitingUntil: null, lastError: null });
+  logNote(`scan ${time}`, trigger, "started").catch(() => {});
   return logJob(`scan ${time}`, trigger, async () => {
     const day = retry ? await runScanWithRetry(time) : await runScan(time);
     const s = day.scans.find((x) => x.time === time);
     const ps = s?.recommendations?.topPicks || [];
-    const news = s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "";
+    const news = (s?.source === "upstox" ? ` [Upstox backup: ${s.sourceNote}]` : "") + (s?.newsCheck ? ` (news: ${s.newsCheck.source})` : "");
     const tries = day.attempts ? ` [attempt ${day.attempts}; ${(runScanWithRetry.errors || []).join("; ")}]` : "";
     runScanWithRetry.errors = [];
     return { day, logText: tries + (ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : `no pick: ${s?.recommendations?.note || "-"}`) + news };
@@ -135,6 +152,7 @@ const slotInFlight = new Set(); // slot scans running or waiting between retries
 async function runScanNow(forcedTime) {
   if (scanning) throw new Error("A scan is already in progress.");
   scanning = true;
+  const token = ++scanToken;
   try {
     const time = forcedTime || indiaTime();
     const day = await getToday();
@@ -142,19 +160,39 @@ async function runScanNow(forcedTime) {
     // Replace previous scan for the same minute to allow manual re-scanning
     day.scans = day.scans.filter((scan) => scan.time !== time);
 
-    const [gainers, losers] = await Promise.all([
-      fetchGainers(),
-      fetchLosers(),
-    ]);
+    // Losers list: NSE first; if NSE is blocking the server (it refused the
+    // warm-up, or the list does not come within 60 s), build it from Upstox
+    // 5-minute candles for every F&O stock (same data as the backtests).
+    let gainers = null, losers = null, features = null, source = "nse", sourceNote = null, nseError = null;
+    if (Date.now() - nseBlockedAt < 15 * 60000) nseError = "NSE refused the session shortly before";
+    else {
+      try {
+        [gainers, losers] = await withTimeout(Promise.all([fetchGainers(), fetchLosers()]), 60000, "NSE losers list");
+      } catch (e) {
+        nseError = e.message;
+        nseBlockedAt = Date.now();
+      }
+    }
+    if (!losers) {
+      const u = await upstoxLosers(new Date(Date.now() + 19800000).toISOString().slice(0, 10), time);
+      if (u.loaded < 100) throw new Error(`NSE failed (${nseError}); Upstox backup loaded only ${u.loaded}/${u.total} stocks`);
+      losers = u.losers;
+      gainers = { FOSec: { data: [] } };
+      features = u.features;
+      source = "upstox";
+      sourceNote = `${u.loaded}/${u.total} F&O stocks in ${Math.round(u.ms / 1000)}s; NSE: ${String(nseError).slice(0, 80)}`;
+    }
 
     // Only the F&O lists are used; storing just those keeps each day small
     // (MongoDB free tier is 512 MB).
     const scanEntry = {
       time,
-      market: "NSE",
+      market: source === "upstox" ? "Upstox backup" : "NSE",
+      source,
+      sourceNote,
       timestamp: new Date().toISOString(),
       gainers: { FOSec: gainers?.FOSec },
-      losers: { FOSec: losers?.FOSec },
+      losers: { FOSec: source === "upstox" ? { data: losers.FOSec.data.slice(0, 25) } : losers?.FOSec },
     };
 
     day.scans.push(scanEntry);
@@ -167,9 +205,9 @@ async function runScanNow(forcedTime) {
     // Quick news check now (results / ex-dates / announcements / ban list),
     // falling back to the saved morning brief per list. The pick reads the
     // same fields as before; only the warning flags get fresher.
-    const news = await scanNews().catch((e) => { console.error("News check failed:", e.message); return null; });
+    const news = await scanNews({ live: source === "nse" }).catch((e) => { console.error("News check failed:", e.message); return null; });
     scanEntry.newsCheck = news?.check || { at: new Date().toISOString(), source: "none", errors: ["news check failed"] };
-    const recs = await buildRecommendations(scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news });
+    const recs = await buildRecommendations(source === "upstox" ? { ...scanEntry, losers } : scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news, features });
     if (PICK_TIMES.includes(time)) {
       // A slot scan can run late (retries, catch-up after a restart): the
       // 10-minute entry window starts when the pick is actually made.
@@ -187,6 +225,7 @@ async function runScanNow(forcedTime) {
     // Risk flags (events today). Flags only warn: the tested rules are not changed.
     recs.topPicks.forEach((p) => {
       p.flags = flagsFor(p.symbol, news, { horizonDays: 0 });
+      p.source = source;
       p.newsCheck = scanEntry.newsCheck;
     });
     // Manual scans (other times) show in History but not on the dashboard
@@ -195,6 +234,7 @@ async function runScanNow(forcedTime) {
     day.recommendations = { topPicks: slotPicks(day.scans) };
     if (day.failed?.[time]) delete day.failed[time];
 
+    if (token !== scanToken) throw new Error("abandoned scan attempt (timed out)");
     await saveToday(day);
     return day;
   } finally {
@@ -212,6 +252,12 @@ for (const time of scanTimes) {
   );
 }
 
+// Previous closes for the Upstox backup scan (Upstox only, ~30 s), 08:50 IST.
+cron.schedule("50 8 * * 1-5", () => logJob("prev closes", "schedule", async () => {
+  const c = await prefetchPrevCloses();
+  return `${Object.keys(c).length} F&O previous closes saved`;
+}).catch((e) => console.error("[prev closes]", e.message)), { timezone: "Asia/Kolkata" });
+
 // Pre-warm 3 minutes before each slot: open the NSE session (where the 403
 // refusals happened) at 09:27 / 12:57, retrying there, so the scan at the
 // slot time only fetches data. backtest/scan_time_test.js: the 09:30 rule is
@@ -222,8 +268,11 @@ for (const time of scanTimes) {
   const t = hour * 60 + minute - 3;
   cron.schedule(
     `${t % 60} ${Math.floor(t / 60)} * * 1-5`,
-    () => logJob(`warm-up ${time}`, "schedule", () => prewarmNse(4 * 60000).then(() => "NSE session ready"))
-      .catch((e) => console.error(`[warm-up ${time}]`, e.message)),
+    () => {
+      prefetchPrevCloses().catch((e) => console.error("[prev closes]", e.message));
+      logJob(`warm-up ${time}`, "schedule", () => prewarmNse(4 * 60000).then(() => { nseBlockedAt = 0; return "NSE session ready"; }))
+        .catch((e) => { nseBlockedAt = Date.now(); console.error(`[warm-up ${time}]`, e.message); });
+    },
     { timezone: "Asia/Kolkata" }
   );
 }

@@ -4,6 +4,17 @@ import stealth from "puppeteer-extra-plugin-stealth";
 
 chromium.use(stealth());
 
+import { getDoc, setDoc } from "./db.js";
+
+// Every network call gets a time limit: on 2026-12-15 NSE was blocking the
+// server and the 09:30 scan waited forever on a call without one.
+export function timedFetch(url, opts = {}, ms = 15000) {
+  return fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+}
+const withTimeout = (p, ms, label) => Promise.race([
+  p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${ms / 1000}s`)), ms)),
+]);
+
 let browserInstance = null;
 let sharedContext = null;
 let isWarmedUp = false;
@@ -15,6 +26,7 @@ async function launchBrowserNow() {
 
   browserInstance = await chromium.launch({
     headless: true,
+    timeout: 30000,
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -67,7 +79,7 @@ async function createContextNow() {
 async function warmupSessionNow() {
   if (isWarmedUp) return;
   const context = await getSharedContext();
-  const page = await context.newPage();
+  const page = await withTimeout(context.newPage(), 15000, "browser page");
   // The visit only needs NSE's session cookies: skip images, fonts, media and
   // stylesheets, which are most of the page's memory.
   await page.route("**/*", (route) =>
@@ -259,21 +271,32 @@ export async function fetchChartData(symbol) {
 // ---------------------------------------------------------------------------
 let isinCache = { day: "", map: new Map() };
 
-async function getIsinMap() {
-  const day = new Date().toISOString().slice(0, 10);
+// Symbol -> ISIN from NSE's equity list, refreshed daily and kept in the
+// database, so a blocked NSE archive (as on 2026-12-15) falls back to the
+// last saved copy instead of stopping the scan. ISINs rarely change.
+export async function getIsinMap() {
+  const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   if (isinCache.day === day && isinCache.map.size) return isinCache.map;
-  const res = await fetch(
-    "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
-    { headers: { "User-Agent": "Mozilla/5.0" } }
-  );
-  if (!res.ok) throw new Error(`EQUITY_L.csv HTTP ${res.status}`);
-  const map = new Map();
-  for (const line of (await res.text()).split(/\r?\n/).slice(1)) {
-    const c = line.split(",");
-    if (c[0] && c[6]) map.set(c[0].trim(), c[6].trim());
+  try {
+    const res = await timedFetch("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!res.ok) throw new Error(`EQUITY_L.csv HTTP ${res.status}`);
+    const map = new Map();
+    for (const line of (await res.text()).split(/\r?\n/).slice(1)) {
+      const c = line.split(",");
+      if (c[0] && c[6]) map.set(c[0].trim(), c[6].trim());
+    }
+    if (map.size < 500) throw new Error(`EQUITY_L.csv has only ${map.size} rows`);
+    isinCache = { day, map };
+    setDoc("isinmap", { day, pairs: [...map] }).catch(() => {});
+    return map;
+  } catch (e) {
+    const saved = await getDoc("isinmap").catch(() => null);
+    if (saved?.pairs?.length) {
+      isinCache = { day, map: new Map(saved.pairs) };
+      return isinCache.map;
+    }
+    throw e;
   }
-  isinCache = { day, map };
-  return map;
 }
 
 // Returns today's CLOSED 5-minute candles [{open,high,low,close,volume}],
@@ -282,9 +305,10 @@ export async function fetchIntraday5m(symbol) {
   const isin = (await getIsinMap()).get(symbol);
   if (!isin) throw new Error(`No ISIN for ${symbol}`);
   const key = encodeURIComponent(`NSE_EQ|${isin}`);
-  const res = await fetch(
+  const res = await timedFetch(
     `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/5`,
-    { headers: { Accept: "application/json" } }
+    { headers: { Accept: "application/json" } },
+    10000
   );
   if (!res.ok) throw new Error(`Upstox intraday HTTP ${res.status} for ${symbol}`);
   const json = await res.json();
@@ -306,13 +330,13 @@ export async function fetch5mForDate(symbol, date) {
   const url = date === today
     ? `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/5`
     : `https://api.upstox.com/v3/historical-candle/${key}/minutes/5/${date}/${date}`;
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  const res = await timedFetch(url, { headers: { Accept: "application/json" } }, 10000);
   if (!res.ok) throw new Error(`Upstox HTTP ${res.status} for ${symbol} ${date}`);
   const json = await res.json();
   const now = Date.now();
   return (json?.data?.candles || [])
     .filter(([ts]) => String(ts).slice(0, 10) === date && new Date(ts).getTime() + 5 * 60 * 1000 <= now)
-    .map(([ts, o, h, l, c]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c }))
+    .map(([ts, o, h, l, c, v]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c, v: v || 0 }))
     .sort((a, b) => a.t - b.t);
 }
 
@@ -338,8 +362,9 @@ export async function closeBrowser() {
     sharedContext = null;
     browserInstance = null;
     isWarmedUp = false;
-    await ctx?.close().catch(() => {});
-    await br?.close().catch(() => {});
+    // a stuck browser must not hold up the next job: give up after 8 s each
+    await withTimeout(ctx?.close() ?? Promise.resolve(), 8000, "context close").catch(() => {});
+    await withTimeout(br?.close() ?? Promise.resolve(), 8000, "browser close").catch(() => {});
   })().finally(() => (closing = null));
   return closing;
 }
@@ -347,6 +372,12 @@ export async function closeBrowser() {
 // Run a job that uses NSE (browser) and close the browser when the LAST
 // running job finishes, so overlapping jobs never lose it mid-way.
 let activeJobs = 0;
+// After an abandoned (timed-out) job: forget its claim on the browser and
+// close it, so the next job starts clean.
+export async function resetBrowser() {
+  activeJobs = 0;
+  await closeBrowser();
+}
 export async function withBrowserJob(fn) {
   activeJobs++;
   try {

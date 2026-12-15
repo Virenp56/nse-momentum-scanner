@@ -6,7 +6,7 @@
 // (results today, ex-dates, F&O ban, fresh announcements, bulk/block deals)
 // because event-driven gaps were never part of the tested strategies.
 
-import { fetchNseJson, fetchAllIndices, withBrowserJob } from "./nse.js";
+import { fetchNseJson, fetchAllIndices, withBrowserJob, timedFetch } from "./nse.js";
 import { getDoc, setDoc } from "./db.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
@@ -35,7 +35,7 @@ function prevWeekday(isoDate) {
 // ---- sources --------------------------------------------------------------------
 async function yahoo(symbol, name) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await timedFetch(url, { headers: { "User-Agent": UA } }, 10000);
   if (!res.ok) throw new Error(`Yahoo ${symbol} HTTP ${res.status}`);
   const r = (await res.json())?.chart?.result?.[0];
   const closes = (r?.indicators?.quote?.[0]?.close || []).filter((c) => c != null);
@@ -54,7 +54,7 @@ const GLOBAL = [
 ];
 
 async function banList() {
-  const res = await fetch("https://nsearchives.nseindia.com/content/fo/fo_secban.csv", { headers: { "User-Agent": UA } });
+  const res = await timedFetch("https://nsearchives.nseindia.com/content/fo/fo_secban.csv", { headers: { "User-Agent": UA } }, 10000);
   if (!res.ok) throw new Error(`ban list HTTP ${res.status}`);
   const lines = (await res.text()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   // header: "Securities in Ban For Trade Date 02-DEC-2026:" (month in capitals)
@@ -179,17 +179,17 @@ export async function getTodaysBrief() {
 // it comes from the latest saved brief (which covers the next 10 days, so a
 // brief up to 4 days old still covers today). Does not overwrite the brief.
 // Must run inside withBrowserJob (the scan already does).
-export async function scanNews() {
+export async function scanNews({ live = true } = {}) {
   const today = istToday();
   const lastSession = prevWeekday(today);
-  const errors = [];
+  const errors = live ? [] : ["NSE blocked: news from the saved brief"];
   const saved = await getBrief().catch(() => null);
   const fallback = saved?.date && saved.date >= addDays(today, -4) ? saved : null;
 
-  const meetings = await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors);
-  const actions = await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors);
-  const announcements = await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors);
-  const ban = await safe("ban list", () => banList(), errors);
+  const meetings = live ? await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors) : null;
+  const actions = live ? await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors) : null;
+  const announcements = live ? await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors) : null;
+  const ban = live ? await safe("ban list", () => banList(), errors) : null;
 
   const choose = (fresh, map, field) =>
     fresh != null ? { v: map(fresh), live: true } : fallback ? { v: fallback[field] || [], live: false } : null;

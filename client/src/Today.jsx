@@ -86,6 +86,7 @@ function TradePlan({ pick }) {
         <div>
           <span className={`pill ${isShort ? 'loss' : 'gain'}`}>{isShort ? 'SHORT · INTRADAY' : 'BUY · INTRADAY'}</span>
           {pick.rank > 1 && <span className="pill">2nd pick</span>}
+          {pick.source === 'upstox' && <span className="pill">Data: Upstox backup (NSE blocked)</span>}
           {pick.lateMins >= 2 && <span className="pill">Made {pick.scannedAt} ({pick.lateMins} min late)</span>}
           {pick.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
           {pick.newsBasis === 'normal' && <span className="pill">No results stock today</span>}
