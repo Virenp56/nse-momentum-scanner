@@ -100,7 +100,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
       <div className="calc-inputs">
         {field('Actual entry ₹', entryS, setEntryS, { placeholder: 'fill price', hint: defEntry ? `recommended ${inr(defEntry)}` : null })}
         {field('Stop-loss %', slS, setSlS, { hint: testedSlPct ? `tested ${testedSlPct}%` : 'tested 0.75% (9:30) / 1.5% (1 PM)' })}
-        {field('Target %', tgtS, setTgtS, { placeholder: 'none', hint: 'tested: no target' })}
+        {field('Target %', tgtS, setTgtS, { placeholder: 'none', hint: 'tested: no target (hold to 15:15)' })}
         {field('Capital ₹', capital ? String(capital) : '', (v) => { const n = num(v); setCapital(n); saveNum('intradayCapital', n); })}
         {field('Leverage ×', leverage ? String(leverage) : '', (v) => { const n = num(v); setLeverage(n); saveNum('intradayLeverage', n); })}
       </div>

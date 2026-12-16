@@ -62,6 +62,9 @@ function SizeCheck({ position, recentCr, dayCr }) {
 // Your default stop-loss % for the calculator (the tested stops are 0.75% at
 // 09:30 and 1.5% at 13:00; the card shows them next to the field)
 const DEFAULT_SL_PCT = 1;
+// Your default profit target % (the tested rule has no target and holds to
+// 15:15; backtest/stop_size_test.js: 1% stop + 0.5% target = -58.6% at 09:30)
+const DEFAULT_TARGET_PCT = 0.5;
 
 function TradePlan({ pick }) {
   const [showWhy, setShowWhy] = useState(false);
@@ -121,7 +124,7 @@ function TradePlan({ pick }) {
       </div>
 
       <h3 className="calc-title">Your trade</h3>
-      <TradeCalc side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={pick.trade?.targetPct || 0} onChange={setMine}>
+      <TradeCalc side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={DEFAULT_TARGET_PCT} onChange={setMine}>
         {(c) => (
           <>
             {c.stop && Math.abs(c.stop - recStop) >= 0.05 && (
@@ -278,7 +281,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       {!picks.length && (
         <section className="card">
           <div className="section-heading"><div><h2>Trade calculator</h2><span>No pick yet today: enter any trade to size it</span></div></div>
-          <TradeCalc allowSide side="sell" slPct={DEFAULT_SL_PCT} />
+          <TradeCalc allowSide side="sell" slPct={DEFAULT_SL_PCT} targetPct={DEFAULT_TARGET_PCT} />
         </section>
       )}
 

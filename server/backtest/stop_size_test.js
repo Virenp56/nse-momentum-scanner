@@ -1,4 +1,4 @@
-// server/backtest/stop_size_test.js: stop-loss size for the live picks (limit entry, exit 15:15)
+// server/backtest/stop_size_test.js: stop-loss size (and optional target) for the live picks (limit entry, exit 15:15)
 // Is the SECOND stock in the live ranking as good as the first?
 // Same rules and order as the app: 09:30 results-driven F&O losers first,
 // then the biggest losers; 13:00 results-only, below VWAP. Each pick traded
@@ -64,21 +64,25 @@ for (let y = 0; y < 4; y++) {
 
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
-function trade(r, sl) {
+function trade(r, sl, tgt = 0) {
   let fi = -1;
   for (let i = 0; i < 2; i++) if (r.fut[i].h >= r.P) { fi = i; break; }
   if (fi < 0) return null;
-  const stop = r.P * (1 + sl / 100);
-  for (let i = fi; i < r.fut.length; i++) if (r.fut[i].h >= stop) return -sl - COST_PCT;
+  const stop = r.P * (1 + sl / 100), target = tgt ? r.P * (1 - tgt / 100) : -Infinity;
+  for (let i = fi; i < r.fut.length; i++) {
+    if (r.fut[i].h >= stop) return -sl - COST_PCT; // stop first if a candle touches both
+    if (i > fi && r.fut[i].l <= target) return tgt - COST_PCT;
+  }
   return ((r.P - r.fut.at(-1).c) / r.P) * 100 - COST_PCT;
 }
 for (const [time, days] of Object.entries(picks)) {
-  const rows = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((sl) => {
-    const r = days.map((d) => ({ date: d.date, n: trade(d.ranks[0], sl) })).filter((x) => x.n != null);
+  const combos = [[0.75, 0], [1.0, 0], [1.5, 0], [1.0, 0.5], [1.0, 0.75], [1.0, 1.0], [0.75, 0.5], [1.5, 0.5]];
+  const rows = combos.map(([sl, tgt]) => {
+    const r = days.map((d) => ({ date: d.date, n: trade(d.ranks[0], sl, tgt) })).filter((x) => x.n != null);
     const A = r.filter((x) => x.date < "2024-12-01").map((x) => x.n), B = r.filter((x) => x.date >= "2024-12-01").map((x) => x.n);
     const all = r.map((x) => x.n), g = sum(all.filter((v) => v > 0)), l = -sum(all.filter((v) => v < 0));
     let run = 0, peak = 0, dd = 0; for (const v of all) { run += v; peak = Math.max(peak, run); dd = Math.min(dd, run - peak); }
-    return { "stop %": sl, trades: all.length, "Dec22-Nov24": +sum(A).toFixed(1), "Dec24-Nov26": +sum(B).toFixed(1), "4y %": +sum(all).toFixed(1), "win %": Math.round(all.filter((v) => v > 0).length / all.length * 100), PF: +(l ? g / l : 0).toFixed(2), "max DD %": +dd.toFixed(1) };
+    return { "stop %": sl, "target %": tgt || "none", trades: all.length, "Dec22-Nov24": +sum(A).toFixed(1), "Dec24-Nov26": +sum(B).toFixed(1), "4y %": +sum(all).toFixed(1), "win %": Math.round(all.filter((v) => v > 0).length / all.length * 100), PF: +(l ? g / l : 0).toFixed(2), "max DD %": +dd.toFixed(1) };
   });
   console.log(`\n=== ${time} #1 pick ===`);
   console.table(rows);
