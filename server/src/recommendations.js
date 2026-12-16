@@ -16,6 +16,7 @@ import {
   fetchGetQuoteData,
   fetchAllIndices,
   fetchIntraday5m,
+  fetch5mForDate,
 } from "./nse.js";
 import { STRATEGY } from "./strategyConfig.js";
 import { getTodaysBrief } from "./brief.js";
@@ -211,34 +212,54 @@ function parseVariationList(payload, categoryKey = "FOSec") {
     .filter((g) => g.symbol);
 }
 
-async function liveFeatures(cand) {
-  // 5m candles: Upstox intraday first, NSE 1m chart (resampled) as fallback
-  const [upstox5m, quote] = await Promise.all([
-    fetchIntraday5m(cand.symbol).catch(() => null),
+// Price, % change and VWAP are taken from the 5-minute candles up to the scan
+// time, exactly as the backtests do: entry = close of the candle that ends at
+// the scan time. NSE's quote is a snapshot that can lag; on 2026-12-16 it gave
+// MAHABANK 96.55 while the 09:30 price was 96.20, so the limit never filled.
+// NSE's quote is still used for the previous close and as a fallback.
+async function liveFeatures(cand, scanMin) {
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const loadBars = async () => {
+    let bars = [];
+    for (let i = 0; i < 3; i++) {
+      bars = (await fetch5mForDate(cand.symbol, today)).filter((b) => b.t + 5 <= scanMin);
+      if (bars.at(-1)?.t >= scanMin - 5) break; // the candle ending at the scan time is published a few seconds late
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    return bars;
+  };
+  const [bars, quote] = await Promise.all([
+    scanMin ? loadBars().catch(() => []) : Promise.resolve([]),
     fetchGetQuoteData(cand.symbol).catch(() => null),
   ]);
-  const chartData = upstox5m?.length
-    ? null
-    : await fetchChartData(cand.symbol).catch(() => null);
+  const meta = quote?.metaData || {};
+  const prevClose = Number(meta.previousClose) || (cand.ltp && cand.pChange != null ? cand.ltp / (1 + cand.pChange / 100) : 0);
+  if (bars.length && prevClose > 0) {
+    const ltp = bars.at(-1).c;
+    let pv = 0, vol = 0;
+    for (const b of bars) { pv += ((b.h + b.l + b.c) / 3) * b.v; vol += b.v; }
+    const feat = stockFeatures({
+      symbol: cand.symbol, ltp, pChange: ((ltp - prevClose) / prevClose) * 100,
+      vwap: vol ? pv / vol : ltp, totalTradedQty: vol,
+      candles5m: bars.map((b) => ({ open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })),
+    });
+    feat.recent10mCr = bars.slice(-2).reduce((a, b) => a + b.v * b.c, 0) / 1e7;
+    feat.priceFrom = `5m candle to ${String(Math.floor((bars.at(-1).t + 5) / 60)).padStart(2, "0")}:${String((bars.at(-1).t + 5) % 60).padStart(2, "0")}`;
+    return feat;
+  }
+  // fallback: NSE quote (older behaviour)
   if (!quote?.metaData) return null;
-  const meta = quote.metaData;
   const tradeInfo = quote.tradeInfo || {};
-  const rows = Array.isArray(chartData?.data) ? chartData.data : [];
-  const liveClose = rows.length ? Number(rows[rows.length - 1][4]) : 0;
-  const candles5m = upstox5m?.length ? upstox5m : resampleTo5mCandles(rows);
-  // Rs traded in the last two closed 5-minute candles: a guide to how big a
-  // position can fill in the 10-minute entry window (backtest/liquidity_test.js)
-  const last2 = candles5m.slice(-2);
-  const recent10mCr = last2.length ? last2.reduce((a, c) => a + (c.volume || 0) * (c.close || 0), 0) / 1e7 : null;
   const feat = stockFeatures({
     symbol: cand.symbol,
-    ltp: liveClose || Number(meta.lastPrice) || cand.ltp,
+    ltp: Number(meta.lastPrice) || cand.ltp,
     pChange: Number(meta.pChange ?? cand.pChange) || 0,
     vwap: Number(meta.averagePrice) || 0,
     totalTradedQty: Number(tradeInfo.totalTradedVolume || cand.volume) || 0,
-    candles5m,
+    candles5m: [],
   });
-  feat.recent10mCr = recent10mCr;
+  feat.recent10mCr = null;
+  feat.priceFrom = "NSE quote";
   return feat;
 }
 
@@ -249,7 +270,7 @@ async function liveFeatures(cand) {
 // not given, the saved morning brief is used.
 // features: Map symbol -> features already computed (Upstox backup scan);
 // then no NSE quote / index calls are made.
-export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news, features = null } = {}) {
+export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news, features = null, scanTime = null } = {}) {
   try {
     let niftyPChange = null;
     if (!features) {
@@ -287,7 +308,7 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
     const { ordered, skipped } = orderWithNews(inBand, events, cfg);
     const ranked = ordered.slice(0, cfg.maxCandidates);
 
-    const feats = features ? ranked.map((c) => features.get(c.symbol) || null) : await mapLimit(ranked, 3, (c) => liveFeatures(c));
+    const feats = features ? ranked.map((c) => features.get(c.symbol) || null) : await mapLimit(ranked, 3, (c) => liveFeatures(c, scanTime ? Number(scanTime.slice(0, 2)) * 60 + Number(scanTime.slice(3, 5)) : null));
     const order = new Map(ranked.map((c, i) => [c.symbol, i]));
     const passing = feats
       .filter(Boolean)
@@ -353,7 +374,7 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
           entryValidMins: cfg.entryValidMins ?? 10,
         },
         raw: {
-          ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)),
+          ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)), priceFrom: f.priceFrom || (features ? "Upstox 5m candle" : null),
           recent10mCr: f.recent10mCr != null ? Number(f.recent10mCr.toFixed(2)) : null,
         },
       };

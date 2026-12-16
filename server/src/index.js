@@ -207,7 +207,7 @@ async function runScanNow(forcedTime) {
     // same fields as before; only the warning flags get fresher.
     const news = await scanNews({ live: source === "nse" }).catch((e) => { console.error("News check failed:", e.message); return null; });
     scanEntry.newsCheck = news?.check || { at: new Date().toISOString(), source: "none", errors: ["news check failed"] };
-    const recs = await buildRecommendations(source === "upstox" ? { ...scanEntry, losers } : scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news, features });
+    const recs = await buildRecommendations(source === "upstox" ? { ...scanEntry, losers } : scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news, features, scanTime: time });
     if (PICK_TIMES.includes(time)) {
       // A slot scan can run late (retries, catch-up after a restart): the
       // 10-minute entry window starts when the pick is actually made.
