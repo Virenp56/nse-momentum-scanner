@@ -59,6 +59,10 @@ function SizeCheck({ position, recentCr, dayCr }) {
   );
 }
 
+// Your default stop-loss % for the calculator (the tested stops are 0.75% at
+// 09:30 and 1.5% at 13:00; the card shows them next to the field)
+const DEFAULT_SL_PCT = 1;
+
 function TradePlan({ pick }) {
   const [showWhy, setShowWhy] = useState(false);
   const [mine, setMine] = useState(null); // numbers from the calculator
@@ -117,11 +121,11 @@ function TradePlan({ pick }) {
       </div>
 
       <h3 className="calc-title">Your trade</h3>
-      <TradeCalc side={pick.side} entry={limit} slPct={pick.trade?.stopLossPct} targetPct={pick.trade?.targetPct || 0} onChange={setMine}>
+      <TradeCalc side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={pick.trade?.targetPct || 0} onChange={setMine}>
         {(c) => (
           <>
             {c.stop && Math.abs(c.stop - recStop) >= 0.05 && (
-              <div className="alert soft">Your stop {inr(c.stop)} differs from the tested stop {inr(recStop)} (the tested rule keeps the stop {pick.trade?.stopLossPct}% from the pick price).</div>
+              <small className="muted">Tested stop for this slot: {pick.trade?.stopLossPct}% ({inr(recStop)}). Your stop: {inr(c.stop)}.</small>
             )}
             <SizeCheck position={c.position} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />
           </>
@@ -274,7 +278,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       {!picks.length && (
         <section className="card">
           <div className="section-heading"><div><h2>Trade calculator</h2><span>No pick yet today: enter any trade to size it</span></div></div>
-          <TradeCalc allowSide side="sell" slPct={0.75} />
+          <TradeCalc allowSide side="sell" slPct={DEFAULT_SL_PCT} />
         </section>
       )}
 

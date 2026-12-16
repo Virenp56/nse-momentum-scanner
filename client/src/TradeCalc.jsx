@@ -16,20 +16,29 @@ function saveNum(key, v) {
   try { localStorage.setItem(key, String(v)); } catch { /* ignore */ }
 }
 
-// NSE intraday equity (MIS) charges for a round trip, approximate:
-//   brokerage ₹20 or 0.05% per order, whichever is lower (discount-broker style)
-//   STT 0.025% on the SELL leg, stamp duty 0.003% on the BUY leg,
-//   exchange 0.00297% + SEBI ₹10/crore on both legs, GST 18% on
-//   brokerage + exchange + SEBI.
+// Groww charges for NSE equity INTRADAY (groww.in/pricing, checked 2026-12-16):
+//   brokerage  ₹20 or 0.1% per executed order, whichever is lower, minimum ₹5
+//   STT        0.025% on the SELL leg
+//   exchange   0.00307% (NSE) on both legs
+//   SEBI       0.0001% on both legs
+//   IPFT       0.0001% (NSE) on both legs
+//   stamp duty 0.003% on the BUY leg
+//   GST        18% on brokerage + exchange + SEBI + IPFT
 // For a short the SELL leg is the entry and the BUY leg is the exit.
+// Not included: Groww's ₹50 (+GST) auto square-off charge if a position is
+// left open until their square-off time.
+export const BROKER = "Groww";
+const growwBrokerage = (value) => Math.max(5, Math.min(20, value * 0.001));
 export function intradayCharges(sellValue, buyValue) {
-  const brokerage = Math.min(20, sellValue * 0.0005) + Math.min(20, buyValue * 0.0005);
+  const brokerage = growwBrokerage(sellValue) + growwBrokerage(buyValue);
   const stt = sellValue * 0.00025;
   const stamp = buyValue * 0.00003;
-  const exchange = (sellValue + buyValue) * 0.0000297;
-  const sebi = (sellValue + buyValue) * 0.000001;
-  const gst = (brokerage + exchange + sebi) * 0.18;
-  return brokerage + stt + stamp + exchange + sebi + gst;
+  const turnover = sellValue + buyValue;
+  const exchange = turnover * 0.0000307;
+  const sebi = turnover * 0.000001;
+  const ipft = turnover * 0.000001;
+  const gst = (brokerage + exchange + sebi + ipft) * 0.18;
+  return brokerage + stt + stamp + exchange + sebi + ipft + gst;
 }
 
 const num = (s) => { const v = Number(String(s).replace(/[^0-9.]/g, '')); return v > 0 ? v : 0; };
@@ -37,7 +46,7 @@ const num = (s) => { const v = Number(String(s).replace(/[^0-9.]/g, '')); return
 // Props: side 'sell'|'buy'; entry, slPct, targetPct = defaults (from the pick);
 // allowSide shows a Short/Buy switch (standalone use); onChange gets
 // { qty, entry, stop, target } so the card's steps use the same numbers.
-export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: defSl, targetPct: defTgt, allowSide = false, onChange, children }) {
+export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: defSl, testedSlPct, targetPct: defTgt, allowSide = false, onChange, children }) {
   const [side, setSide] = useState(sideProp);
   const [entryS, setEntryS] = useState(defEntry ? String(defEntry) : '');
   const [slS, setSlS] = useState(defSl ? String(defSl) : '');
@@ -90,7 +99,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
       )}
       <div className="calc-inputs">
         {field('Actual entry ₹', entryS, setEntryS, { placeholder: 'fill price', hint: defEntry ? `recommended ${inr(defEntry)}` : null })}
-        {field('Stop-loss %', slS, setSlS, { hint: defSl ? `tested ${defSl}%` : null })}
+        {field('Stop-loss %', slS, setSlS, { hint: testedSlPct ? `tested ${testedSlPct}%` : 'tested 0.75% (9:30) / 1.5% (1 PM)' })}
         {field('Target %', tgtS, setTgtS, { placeholder: 'none', hint: 'tested: no target' })}
         {field('Capital ₹', capital ? String(capital) : '', (v) => { const n = num(v); setCapital(n); saveNum('intradayCapital', n); })}
         {field('Leverage ×', leverage ? String(leverage) : '', (v) => { const n = num(v); setLeverage(n); saveNum('intradayLeverage', n); })}
@@ -115,7 +124,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
       ) : (
         <p className="muted calc-empty">Enter the entry price to calculate.</p>
       )}
-      <small className="muted calc-note">Charges are approximate (₹20 or 0.05% brokerage per order, STT, exchange, SEBI, stamp duty, GST); check your broker’s contract note.</small>
+      <small className="muted calc-note">Groww intraday charges: brokerage ₹20 or 0.1% per order (min ₹5), STT, NSE exchange, SEBI, IPFT, stamp duty and GST. Not included: Groww’s ₹50 + GST auto square-off charge if you leave the position open until their square-off time. Your contract note is the final figure.</small>
     </div>
   );
 }
