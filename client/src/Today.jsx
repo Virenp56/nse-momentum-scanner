@@ -60,7 +60,7 @@ function SizeCheck({ position, recentCr, dayCr }) {
 }
 
 // Your default stop-loss % for the calculator (the tested stops are 0.75% at
-// 09:30 and 1.5% at 13:00; the card shows them next to the field)
+// 09:30; the card shows it next to the field)
 const DEFAULT_SL_PCT = 1;
 // Your default profit target % (the tested rule has no target and holds to
 // 15:15; backtest/stop_size_test.js: 1% stop + 0.5% target = -58.6% at 09:30)
@@ -80,11 +80,15 @@ function TradePlan({ pick }) {
   const isResultsFlag = (f) => /^Results/.test(f.text);
   const high = (pick.flags || []).some((f) => f.level === 'high' && !(pick.newsBasis === 'results' && isResultsFlag(f)));
   const at = pick.pickTime ? pick.pickTime.replace(/^0/, '') : '9:30';
-  // Entry window (backtest/entry_window_test.js): limit order at the pick
-  // price or better, valid 10 minutes; not filled -> no trade.
+  // Entry (backtest/entry_232_test.js, 1-minute data): 2-3 minutes after the
+  // pick, sell at MARKET only if the price is still at or below the pick
+  // price; if it bounced above, skip. Older picks used a 10-minute limit.
   const limit = Number(pick.trade?.entryLimit || entry);
+  const newRule = pick.trade?.entryRule === 'market-if-at-or-below';
   const validMins = pick.trade?.entryValidMins || 10;
   const until = pick.trade?.entryUntil || addMins(pick.pickTime || '09:30', validMins);
+  const checkFrom = pick.trade?.checkFrom || addMins(pick.pickTime || '09:30', 2);
+  const checkBy = pick.trade?.checkBy || addMins(pick.pickTime || '09:30', 3);
   const nc = pick.newsCheck;
 
   return (
@@ -118,8 +122,12 @@ function TradePlan({ pick }) {
       <Flags flags={pick.flags} />
 
       <div className="level-grid">
-        <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><small className="sub">till {until}</small></div>
-        <div><small>Stop-loss</small><b className="neg">{inr(recStop)}</b></div>
+        {newRule ? (
+          <div><small>Sell only if ≤</small><b>{inr(limit)}</b><small className="sub">at {checkFrom}–{checkBy}</small></div>
+        ) : (
+          <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><small className="sub">till {until}</small></div>
+        )}
+        <div><small>Stop-loss</small><b className="neg">{newRule ? `${pick.trade?.stopLossPct}% above fill` : inr(recStop)}</b></div>
         <div><small>{pick.trade?.targetPrice ? 'Target' : 'Exit by'}</small><b>{pick.trade?.targetPrice ? inr(pick.trade.targetPrice) : exitBy}</b></div>
       </div>
 
@@ -136,11 +144,24 @@ function TradePlan({ pick }) {
       </TradeCalc>
 
       <ol className="steps">
-        <li>
-          Place a <b>LIMIT {isShort ? 'SELL' : 'BUY'}</b> for <b>{qty || '—'} {pick.symbol}</b> (intraday / MIS) at <b>{inr(limit)}</b>.
-          It fills at {inr(limit)} or {isShort ? 'higher' : 'lower'}. Never {isShort ? 'sell below' : 'buy above'} {inr(limit)}.
-        </li>
-        <li>Keep the order open until <b>{until}</b> ({validMins} min after the pick was made). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
+        {newRule ? (
+          <>
+            <li>At <b>{checkFrom}–{checkBy}</b>, open Groww and check <b>{pick.symbol}</b>’s price.</li>
+            <li>
+              <b>Price at or below {inr(limit)}</b> (still falling): <b>SELL {qty || '—'} at MARKET</b> (intraday / MIS).<br />
+              <b>Price above {inr(limit)}</b> (it bounced): <b>skip today</b>, no trade.
+            </li>
+            <li>Type your fill price into <b>Actual entry</b> above, so the stop and quantity match your trade.</li>
+          </>
+        ) : (
+          <>
+            <li>
+              Place a <b>LIMIT {isShort ? 'SELL' : 'BUY'}</b> for <b>{qty || '—'} {pick.symbol}</b> (intraday / MIS) at <b>{inr(limit)}</b>.
+              It fills at {inr(limit)} or {isShort ? 'higher' : 'lower'}. Never {isShort ? 'sell below' : 'buy above'} {inr(limit)}.
+            </li>
+            <li>Keep the order open until <b>{until}</b> ({validMins} min after the pick was made). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
+          </>
+        )}
         <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
         <li>{target ? <>Book profit at <b>{inr(target)}</b> (your target), or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
       </ol>
@@ -151,7 +172,7 @@ function TradePlan({ pick }) {
       {showWhy && (
         <ul className="why-list">
           {(pick.reasons || []).map((r) => <li key={r}>{r}</li>)}
-          <li>Entry: a limit at the pick price kept the 4-year backtest result; selling 0.1% lower, or at market 5–10 minutes later, gave up much of it.</li>
+          <li>Entry: tested on 1-minute prices over 4 years. Selling 2–3 minutes after the pick only when the price is still at or below the pick price made +25% (1% stop, 475 trades); a limit at the pick price placed 1–2 minutes late lost money.</li>
           {nc && <li>News checked at {istClock(nc.at)} ({nc.source === 'live' ? 'live from NSE' : nc.source === 'partial' ? 'partly live, rest from the saved brief' : nc.source === 'saved' ? `from the saved brief of ${nc.savedBrief}` : 'unavailable'}).</li>}
         </ul>
       )}
@@ -205,7 +226,6 @@ function MarketSnapshot({ onOpenBrief }) {
 // What each scan slot does (keep in sync with SLOT_STRATEGIES on the server)
 const SLOT_INFO = {
   '09:30': { title: 'Morning pick', sub: 'After the morning brief: results-driven F&O loser first, else the biggest loser' },
-  '13:00': { title: 'Afternoon picks', sub: 'Up to 2 F&O losers with results today or yesterday, below VWAP; many days have none' },
 };
 const fmtSlot = (t) => {
   const [h, m] = t.split(':').map(Number);
@@ -237,7 +257,7 @@ function ScanProgress({ scan }) {
     </section>
   );
 }
-const PICK_SLOTS = ['09:30', '13:00'];
+const PICK_SLOTS = ['09:30'];
 
 export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guide, serverScan }) {
   const phase = marketPhase();
@@ -288,7 +308,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       <MarketSnapshot onOpenBrief={onOpenBrief} />
       {guide}
       <p className="paper-note">
-        Backtests on F&amp;O stocks, Dec 2022–Nov 2026: 9:30 pick +65% over 827 trades (~0.08% per trade); 1 PM pick +35% over 274 trades (~0.13% per trade). Both hold to 3:15 PM. Paper-trade first. Not investment advice.
+        Backtest on F&amp;O stocks, Dec 2022–Nov 2026, 1-minute prices, entering 2–3 minutes after the pick only if it is still at or below the pick price: +25% over 475 trades (~0.05% per trade after costs), 1% stop, hold to 3:15 PM. A thin edge: paper-trade first. Not investment advice.
       </p>
     </div>
   );

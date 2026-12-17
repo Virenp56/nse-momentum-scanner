@@ -218,8 +218,11 @@ async function runScanNow(forcedTime) {
         p.pickTime = time;
         p.scannedAt = indiaTime();
         p.lateMins = lateMins;
-        const until = h * 60 + m + (p.trade?.entryValidMins ?? 10);
-        if (p.trade) p.trade.entryUntil = `${Math.floor(until / 60)}:${String(until % 60).padStart(2, "0")}`;
+        const hm = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+        if (p.trade) {
+          p.trade.checkFrom = hm(h * 60 + m + (p.trade.checkFromMins ?? 2));
+          p.trade.checkBy = hm(h * 60 + m + (p.trade.checkByMins ?? 3));
+        }
       });
     }
     // Risk flags (events today). Flags only warn: the tested rules are not changed.
@@ -486,7 +489,6 @@ const cronJobs = {
     return briefResult(await buildBrief());
   },
   "scan-0930": scanJob("09:30"),
-  "scan-1300": scanJob("13:00"),
   results: async () => {
     const done = await evaluateOutcomes();
     return done.length ? done.join("; ") : "nothing to evaluate";

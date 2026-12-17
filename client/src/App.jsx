@@ -8,8 +8,8 @@ import { Today } from './Today';
 import { LiveRecord, OutcomeLine } from './Outcome';
 
 // Keep in sync with server/src/strategyConfig.js
-// Two scans a day, one F&O pick each (09:30 and 13:00)
-export const NSE_SCAN_TIMES = ["09:30", "13:00"];
+// One scan a day: the 09:30 F&O pick (the 13:00 slot was dropped 2026-12-17)
+export const NSE_SCAN_TIMES = ["09:30"];
 export const PICK_TIMES = NSE_SCAN_TIMES;
 
 const clock = () =>
@@ -263,17 +263,17 @@ function StrategyGuide() {
             <div className="strategy-step highlight">
               <span className="step-badge green">9:10 → 9:30 AM</span>
               <h4>1. News, then the opening loser</h4>
-              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (≥ ₹5 Cr traded), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. Enter right away: the edge is gone by 9:45.</p>
+              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (≥ ₹5 Cr traded), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. The pick appears at about 9:30:15.</p>
             </div>
             <div className="strategy-step highlight">
-              <span className="step-badge green">1:00 PM</span>
-              <h4>2. Results-driven afternoon short</h4>
-              <p>Second, independent pick: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% <b>whose results came out today or yesterday</b> and that trades below VWAP. Stop 1.5%, hold to 3:15 PM. No such stock means no 1 PM pick.</p>
+              <span className="step-badge green">9:32 → 9:33 AM</span>
+              <h4>2. Enter only if it is still falling</h4>
+              <p>Check the price 2–3 minutes after the pick. <b>At or below the pick price</b>: sell at <b>market</b>. <b>Above it</b> (it bounced): <b>skip the day</b>. Tested on 1-minute prices over 4 years: +25% with a 1% stop over 475 trades; a late limit order at the pick price lost money.</p>
             </div>
             <div className="strategy-step highlight">
               <span className="step-badge green">During the day</span>
               <h4>3. Stop only, no target</h4>
-              <p>Stop-loss above entry (0.75% at 9:30, 1.5% at 1 PM). No profit target: winners are held, not cut early.</p>
+              <p>Stop-loss 1% above your fill. The tested rule has no profit target: winners are held, not cut early (a 0.5% target lost money in every test).</p>
             </div>
             <div className="strategy-step danger">
               <span className="step-badge red">3:15 PM</span>

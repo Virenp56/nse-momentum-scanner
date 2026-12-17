@@ -340,6 +340,25 @@ export async function fetch5mForDate(symbol, date) {
     .sort((a, b) => a.t - b.t);
 }
 
+// 1-minute candles for one day (live record replays the real entry rule)
+export async function fetch1mForDate(symbol, date) {
+  const isin = (await getIsinMap()).get(symbol);
+  if (!isin) throw new Error(`No ISIN for ${symbol}`);
+  const key = encodeURIComponent(`NSE_EQ|${isin}`);
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const url = date === today
+    ? `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/1`
+    : `https://api.upstox.com/v3/historical-candle/${key}/minutes/1/${date}/${date}`;
+  const res = await timedFetch(url, { headers: { Accept: "application/json" } }, 10000);
+  if (!res.ok) throw new Error(`Upstox 1m HTTP ${res.status} for ${symbol} ${date}`);
+  const json = await res.json();
+  const now = Date.now();
+  return (json?.data?.candles || [])
+    .filter(([ts]) => String(ts).slice(0, 10) === date && new Date(ts).getTime() + 60 * 1000 <= now)
+    .map(([ts, o, h, l, c]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c }))
+    .sort((a, b) => a.t - b.t);
+}
+
 // Generic NSE JSON fetch through the shared browser session (used by the
 // morning brief). Unlike fetchNseApiData, an empty list is a valid answer.
 export async function fetchNseJson(apiUrl) {

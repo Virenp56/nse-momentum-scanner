@@ -10,16 +10,16 @@
 // The result is saved on the pick (pick.outcome) so History can compare the
 // live record with the backtest.
 
-import { fetch5mForDate } from "./nse.js";
+import { fetch5mForDate, fetch1mForDate } from "./nse.js";
 import { getDoc, setDoc, listKeys } from "./db.js";
 import { PICK_TIMES } from "./strategyConfig.js";
 
 export const COST_PCT = 0.1;
 // Backtest averages per trade (Dec 2022 - Nov 2026), for comparison
 export const BACKTEST = {
-  "09:30": { avgNetPct: 0.08, pf: 1.15, fillRate: 0.99 },
-  "13:00": { avgNetPct: 0.128, pf: 1.34, fillRate: 0.99 },
-  "13:00 #2": { avgNetPct: 0.11, pf: 1.28, fillRate: 0.99 },
+  // 09:30, entry rule "market at +3 min if still at/below the pick price",
+  // stop 1%, exit 15:15 (backtest/entry_232_test.js): 24.9% over 475 trades
+  "09:30": { avgNetPct: 0.052, pf: null, fillRate: 0.57 },
 };
 
 const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
@@ -61,6 +61,30 @@ export function replayPick(bars, pick) {
   };
 }
 
+// The current 09:30 entry rule on 1-MINUTE candles: at pick time + checkBy
+// minutes, sell at market (that minute's open) only if the price is at or
+// below the pick price; otherwise the day is skipped. Stop % above the fill,
+// exit 15:15. Returns null while the day is not finished.
+export function replayMarketIfBelow(bars, pick) {
+  const made = toMin(pick.scannedAt || pick.pickTime);
+  const at = made + (pick.trade?.checkByMins ?? 3);
+  const ref = Number(pick.trade?.entryLimit ?? pick.entry);
+  const sl = Number(pick.trade?.stopLossPct ?? 1);
+  const sq = toMin(pick.trade?.squareOff || "15:15");
+  const i0 = bars.findIndex((b) => b.t >= at);
+  if (i0 < 0 || !bars.some((b) => b.t >= sq - 1)) return null;
+  const px = bars[i0].o;
+  if (px > ref) return { status: "skipped", note: `at ${hhmm(at)} the price ${px} was above ${ref} (bounced): rule says skip` };
+  const stop = px * (1 + sl / 100);
+  let exit = null, exitTime = hhmm(sq), status = "closed";
+  for (let i = i0; i < bars.length && bars[i].t < sq; i++) {
+    if (bars[i].h >= stop) { exit = stop; exitTime = hhmm(bars[i].t); status = "stopped"; break; }
+    exit = bars[i].c;
+  }
+  const pct = ((px - exit) / px) * 100;
+  return { status, fillTime: hhmm(at), fillPrice: px, exitTime, exitPrice: round2(exit), pct: round2(pct), netPct: round2(pct - COST_PCT), rule: "market-if-at-or-below" };
+}
+
 const slotPicksOf = (day) =>
   (day.scans || []).filter((s) => PICK_TIMES.includes(s.time))
     .flatMap((s) => (s.recommendations?.topPicks || []).map((p) => { p.pickTime ||= s.time; return p; }));
@@ -81,8 +105,9 @@ export async function evaluateOutcomes({ days = 10, force = false } = {}) {
     for (const p of picks) {
       let outcome;
       try {
-        const bars = await fetch5mForDate(p.symbol, day.date);
-        outcome = replayPick(bars, p);
+        outcome = p.trade?.entryRule === "market-if-at-or-below"
+          ? replayMarketIfBelow(await fetch1mForDate(p.symbol, day.date), p)
+          : replayPick(await fetch5mForDate(p.symbol, day.date), p);
         if (!outcome) continue; // candles incomplete: try again later
       } catch (e) {
         outcome = { status: "error", note: e.message.slice(0, 120) };
@@ -111,9 +136,9 @@ export async function liveRecord({ days = 250 } = {}) {
     }
   }
   const slots = {};
-  for (const slot of [...PICK_TIMES, "13:00 #2"]) {
-    const t = trades.filter((x) => x.slot === slot && ["closed", "stopped", "not filled"].includes(x.status));
-    const filled = t.filter((x) => x.status !== "not filled");
+  for (const slot of PICK_TIMES) {
+    const t = trades.filter((x) => x.slot === slot && ["closed", "stopped", "not filled", "skipped"].includes(x.status));
+    const filled = t.filter((x) => x.status === "closed" || x.status === "stopped");
     const net = filled.map((x) => x.netPct);
     const gains = net.filter((x) => x > 0).reduce((a, b) => a + b, 0), losses = -net.filter((x) => x < 0).reduce((a, b) => a + b, 0);
     slots[slot] = {

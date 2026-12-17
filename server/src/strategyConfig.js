@@ -2,7 +2,8 @@
 // Shared by the live server (index.js) and the backtest (backtest/backtest.js).
 
 // One scan a day at 09:30 (scans are independent; one pick per scan).
-export const SCAN_TIMES = ["09:30", "13:00"];
+// 09:30 only (2026-12-17, user's choice): the 13:00 slot is no longer scanned.
+export const SCAN_TIMES = ["09:30"];
 export const PICK_TIMES = SCAN_TIMES;
 export const PICKS_PER_SLOT = 1;
 // false = a later scan may pick the same stock as an earlier one
@@ -30,7 +31,16 @@ export const STRATEGY = {
   // an ex-date today. Raised the 4-year result from +28.7% to +65.1%
   // (better in both halves). Set news: null to turn off.
   news: { preferResults: true, skipExDateToday: true },
-  slPct: 0.75, // fixed stop-loss %
+  // Stop 1% above the FILL price. backtest/entry_232_test.js (1-minute data,
+  // entry rule below): stop 0.75% +27%, 1% +25%, 1.5% +37% over 4 years.
+  slPct: 1,
+  // Entry a person can take (2026-12-17): the old "limit at the pick price
+  // within 10 min" only worked if filled in the first minute (1-minute
+  // replay: order placed at 09:31 +5%, at 09:32 -33%). Rule: 3 minutes after
+  // the pick, sell at MARKET only if the price is still at or below the pick
+  // price (still falling); if it bounced above it, skip the day.
+  // 4 years: 475 trades (57% of days), +7.2% / +20.0% in the two halves.
+  entry: { rule: "market-if-at-or-below", checkFromMins: 2, checkByMins: 3 },
   targetPct: 0, // 0 = no target, hold until squareOff
   squareOff: "15:15",
 };

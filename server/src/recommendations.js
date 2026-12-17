@@ -370,8 +370,10 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
           // better), valid 10 minutes, kept the 4-year result (09:30 +65.8% vs
           // +66.3%, 13:00 +33.8% vs +35.2%, ~99% of days filled). Entering
           // 0.1% worse, or at market 5-10 min later, lost much of the edge.
-          entryLimit: roundTick(f.ltp),
-          entryValidMins: cfg.entryValidMins ?? 10,
+          entryLimit: roundTick(f.ltp), // reference price for the entry rule
+          entryRule: cfg.entry?.rule || "limit",
+          checkFromMins: cfg.entry?.checkFromMins ?? 0,
+          checkByMins: cfg.entry?.checkByMins ?? 10,
         },
         raw: {
           ltp: f.ltp, vwap: f.vwap, turnoverCr: Number(f.turnoverCr.toFixed(1)), priceFrom: f.priceFrom || (features ? "Upstox 5m candle" : null),

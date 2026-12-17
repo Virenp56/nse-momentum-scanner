@@ -9,6 +9,7 @@ export function OutcomeLine({ outcome, compact = false }) {
   if (!outcome) return compact ? null : <small className="muted">Result after 15:20</small>;
   const o = outcome;
   if (o.status === 'not filled') return <span className="outcome muted">Not filled: no trade</span>;
+  if (o.status === 'skipped') return <span className="outcome muted">Skipped: price had bounced above the pick price</span>;
   if (o.status === 'error' || o.status === 'no data') return <span className="outcome muted">Result unavailable</span>;
   const cls = o.netPct > 0 ? 'pos' : 'neg';
   const how = o.status === 'stopped' ? `stopped ${o.exitTime}` : `closed ${o.exitTime}`;
@@ -41,11 +42,11 @@ export function LiveRecord() {
       <div className="live-grid">
         {slots.map(([slot, s]) => (
           <div key={slot} className="live-slot">
-            <span className="label">{{ '09:30': '9:30 AM pick', '13:00': '1:00 PM pick', '13:00 #2': '1:00 PM 2nd pick' }[slot] || slot}</span>
+            <span className="label">{{ '09:30': '9:30 AM pick' }[slot] || slot}</span>
             {s.picks ? (
               <>
                 <b className={s.totalNetPct > 0 ? 'pos' : s.totalNetPct < 0 ? 'neg' : ''}>{pctTxt(s.totalNetPct)}</b>
-                <small>{s.filled} traded · {s.wins} won · {s.stopped} stopped{s.notFilled ? ` · ${s.notFilled} not filled` : ''}</small>
+                <small>{s.filled} traded · {s.wins} won · {s.stopped} stopped{s.notFilled ? ` · ${s.notFilled} skipped / not filled` : ''}</small>
                 <small>Avg {pctTxt(s.avgNetPct)} per trade{s.pf != null ? ` · PF ${s.pf}` : ''}</small>
                 {s.backtest && <small className="muted">Backtest: avg {pctTxt(s.backtest.avgNetPct)} · PF {s.backtest.pf}</small>}
               </>
