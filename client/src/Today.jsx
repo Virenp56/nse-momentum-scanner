@@ -3,7 +3,7 @@
 // position size for your capital, news / event flags and a market snapshot.
 import { useEffect, useState } from 'react';
 import { OutcomeLine } from './Outcome';
-import { TradeCalc } from './TradeCalc';
+import { TradeCalc, CopyBtn } from './TradeCalc';
 import { api } from './api';
 import { Empty, Flags } from './components';
 
@@ -93,8 +93,8 @@ function LikelyPick({ likely, slot }) {
       {first ? (
         <>
           <div className="level-grid">
-            <div><small>Price at {first.priceAt || likely.at}</small><b>{inr(first.price)}</b><small className="sub">sell at market ~9:29</small></div>
-            <div><small>Stop-loss ({first.stopPct || 1}%)</small><b className="neg">{inr(first.stopPrice)}</b><small className="sub">1% above your fill</small></div>
+            <div><small>Price at {first.priceAt || likely.at}</small><b>{inr(first.price)}</b><CopyBtn value={first.price} label="Copy entry price" /><small className="sub">sell at market ~9:29</small></div>
+            <div><small>Stop-loss ({first.stopPct || 1}%)</small><b className="neg">{inr(first.stopPrice)}</b><CopyBtn value={first.stopPrice} label="Copy stop-loss price" /><small className="sub">1% above your fill</small></div>
             <div><small>Exit by</small><b>15:15</b></div>
           </div>
           <h3 className="calc-title">Your trade</h3>
@@ -175,9 +175,9 @@ function TradePlan({ pick }) {
 
       <div className="level-grid">
         {newRule ? (
-          <div><small>Sell only if ≤</small><b>{inr(limit)}</b><small className="sub">at {checkFrom}–{checkBy}</small></div>
+          <div><small>Sell only if ≤</small><b>{inr(limit)}</b><CopyBtn value={limit} label="Copy entry price" /><small className="sub">at {checkFrom}–{checkBy}</small></div>
         ) : (
-          <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><small className="sub">till {until}</small></div>
+          <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><CopyBtn value={limit} label="Copy entry price" /><small className="sub">till {until}</small></div>
         )}
         <div><small>Stop-loss</small><b className="neg">{newRule ? `${pick.trade?.stopLossPct}% above fill` : inr(recStop)}</b></div>
         <div><small>{pick.trade?.targetPrice ? 'Target' : 'Exit by'}</small><b>{pick.trade?.targetPrice ? inr(pick.trade.targetPrice) : exitBy}</b></div>

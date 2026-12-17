@@ -41,6 +41,31 @@ export function intradayCharges(sellValue, buyValue) {
   return brokerage + stt + stamp + exchange + sebi + ipft + gst;
 }
 
+// Small "Copy" button: puts a plain number on the clipboard (for pasting
+// into the broker's order screen). Falls back to a hidden textarea.
+export function CopyBtn({ value, label = 'Copy' }) {
+  const [done, setDone] = useState(false);
+  if (value == null || value === '' || Number.isNaN(Number(value))) return null;
+  const text = String(value);
+  const copy = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); } catch { /* ignore */ }
+      document.body.removeChild(t);
+    }
+    setDone(true);
+    setTimeout(() => setDone(false), 1200);
+  };
+  return <button type="button" className={`copy-btn ${done ? 'done' : ''}`} onClick={copy} aria-label={`${label} ${text}`}>{done ? 'Copied' : 'Copy'}</button>;
+}
+const plain = (v) => (v == null ? null : Number(Number(v).toFixed(2)));
+
 const num = (s) => { const v = Number(String(s).replace(/[^0-9.]/g, '')); return v > 0 ? v : 0; };
 
 // Props: side 'sell'|'buy'; entry, slPct, targetPct = defaults (from the pick);
@@ -107,13 +132,13 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
 
       {c ? (
         <div className="calc-out">
-          <div className="calc-row"><span>Quantity</span><b>{c.qty} shares</b></div>
+          <div className="calc-row"><span>Quantity</span><b>{c.qty} shares <CopyBtn value={c.qty} label="Copy quantity" /></b></div>
           <div className="calc-row"><span>Position · margin used</span><b>{inr(c.position, 0)} · {inr(c.margin, 0)}</b></div>
-          <div className="calc-row"><span>Stop-loss price</span><b className="neg">{c.stop ? inr(c.stop) : '—'}</b></div>
+          <div className="calc-row"><span>Stop-loss price</span><b className="neg">{c.stop ? inr(c.stop) : '—'} {c.stop && <CopyBtn value={plain(c.stop)} label="Copy stop-loss price" />}</b></div>
           {c.atStop && (
             <div className="calc-row"><span>If stopped <small>(gross {signed(c.atStop.gross)}, charges {inr(c.atStop.charges, 0)})</small></span><b className="neg">{signed(c.atStop.net)}</b></div>
           )}
-          <div className="calc-row"><span>Target price</span><b className="pos">{c.target ? inr(c.target) : 'none · hold to 15:15'}</b></div>
+          <div className="calc-row"><span>Target price</span><b className="pos">{c.target ? inr(c.target) : 'none · hold to 15:15'} {c.target && <CopyBtn value={plain(c.target)} label="Copy target price" />}</b></div>
           {c.atTarget && (
             <div className="calc-row"><span>If target hit <small>(gross {signed(c.atTarget.gross)}, charges {inr(c.atTarget.charges, 0)})</small></span><b className={c.atTarget.net >= 0 ? 'pos' : 'neg'}>{signed(c.atTarget.net)}</b></div>
           )}
