@@ -74,11 +74,11 @@ function LikelyPick({ likely, slot }) {
     <section className="card likely-card">
       <div className="trade-head">
         <div>
-          <span className="pill">LIKELY PICK · PREVIEW</span>
+          <span className="pill">LIKELY PICK · {likely.at}</span>
           {first ? (
             <>
               <h2 className="trade-symbol">{first.symbol}</h2>
-              <span className="neg">{pct(first.changePct)} at {likely.at}</span>
+              <span className="neg">{pct(first.changePct)} today</span>
               {first.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
             </>
           ) : (
@@ -92,18 +92,27 @@ function LikelyPick({ likely, slot }) {
       </div>
       {first ? (
         <>
-          <p className="likely-text">
-            Open the <b>{first.symbol}</b> order screen in Groww now (intraday / MIS, sell). Price about <b>{inr(first.price)}</b>; the real price and stop come on the {fmtSlot(slot)} card.
-          </p>
-          {rest.length > 0 && (
-            <p className="muted likely-text">If it changes at {fmtSlot(slot)}, the next in line: {rest.map((c) => `${c.symbol} (${pct(c.changePct)})`).join(', ')}.</p>
-          )}
-          <div className="alert soft">
-            Do not sell yet: this is a preview. When the {fmtSlot(slot)} card shows <b>{first.symbol}</b>, the sooner you sell the better (tested: a market sell by about 9:31 made +37.6% over 4 years, by 9:33 with the card’s rule +25%).
+          <div className="level-grid">
+            <div><small>Price at {first.priceAt || likely.at}</small><b>{inr(first.price)}</b><small className="sub">sell at market ~9:29</small></div>
+            <div><small>Stop-loss ({first.stopPct || 1}%)</small><b className="neg">{inr(first.stopPrice)}</b><small className="sub">1% above your fill</small></div>
+            <div><small>Exit by</small><b>15:15</b></div>
           </div>
+          <h3 className="calc-title">Your trade</h3>
+          <TradeCalc side="sell" entry={first.price} slPct={first.stopPct || DEFAULT_SL_PCT} testedSlPct={first.stopPct || 1} targetPct={DEFAULT_TARGET_PCT}>
+            {(c) => <SizeCheck position={c.position} recentCr={first.recent10mCr} dayCr={first.turnoverCr} />}
+          </TradeCalc>
+          <ol className="steps">
+            <li>Open <b>{first.symbol}</b> in Groww (intraday / MIS).</li>
+            <li>At about <b>9:29</b>, <b>SELL at MARKET</b>. Type your fill into <b>Actual entry</b> above, then place the <b>stop-loss buy (SL-M)</b> it shows.</li>
+            <li>At {fmtSlot(slot)} the confirmed card appears. <b>Same stock:</b> hold until 15:15 unless stopped. <b>Different stock:</b> buy {first.symbol} back at about 9:31 and do not take the new one.</li>
+          </ol>
+          {rest.length > 0 && (
+            <p className="muted likely-text">Next in line if the pick changes: {rest.map((c) => `${c.symbol} (${pct(c.changePct)}, ${inr(c.price)})`).join(', ')}.</p>
+          )}
+          <p className="muted likely-text">Tested over 4 years on 1-minute prices: selling the likely pick at 9:28–9:30 and buying back at 9:31 if it changes made +58% to +89% (1% stop, hold), vs +42% waiting for the 9:30 card. Earlier than 9:28 was worse.</p>
         </>
       ) : (
-        <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one.</p>
+        <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one; then sell at market by about 9:31.</p>
       )}
     </section>
   );

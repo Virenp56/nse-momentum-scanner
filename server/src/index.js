@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
-import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser } from "./nse.js";
+import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser, fetch1mForDate } from "./nse.js";
 import { upstoxLosers, prefetchPrevCloses } from "./upstoxScan.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
@@ -283,12 +283,23 @@ async function runLikely(time = "09:30") {
   const m = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5)), m5 = m - (m % 5);
   const scanTime = `${String(Math.floor(m5 / 60)).padStart(2, "0")}:${String(m5 % 60).padStart(2, "0")}`;
   const recs = await buildRecommendations({ losers }, { cfg, news, features, scanTime });
+  // Entry price for the early-entry routine: the latest 1-minute close (at
+  // 09:28 that is the 09:27 candle), fresher than the 5-minute candle used
+  // for the ranking. Stop 1% above it (backtest/early_entry_test.js).
+  const sl = cfg.slPct ?? 1;
+  const candidates = await Promise.all((recs.topPicks || []).map(async (p) => {
+    const b = await fetch1mForDate(p.symbol, date).catch(() => []);
+    const last = b.at(-1);
+    const price = last ? last.c : p.entry;
+    return {
+      symbol: p.symbol, changePct: Number(p.currentChange.toFixed(2)), newsBasis: p.newsBasis ?? null,
+      price, priceAt: last ? `${String(Math.floor((last.t + 1) / 60)).padStart(2, "0")}:${String((last.t + 1) % 60).padStart(2, "0")}` : now,
+      stopPct: sl, stopPrice: Math.round(price * (1 + sl / 100) * 20) / 20,
+      recent10mCr: p.raw?.recent10mCr ?? null, turnoverCr: p.raw?.turnoverCr ?? null,
+    };
+  }));
   const day = await getToday();
-  day.likely = {
-    for: time, at: now, source,
-    note: recs.note || null,
-    candidates: (recs.topPicks || []).map((p) => ({ symbol: p.symbol, changePct: Number(p.currentChange.toFixed(2)), price: p.entry, newsBasis: p.newsBasis ?? null })),
-  };
+  day.likely = { for: time, at: now, source, note: recs.note || null, candidates };
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;
