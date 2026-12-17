@@ -261,6 +261,47 @@ cron.schedule("50 8 * * 1-5", () => logJob("prev closes", "schedule", async () =
   return `${Object.keys(c).length} F&O previous closes saved`;
 }).catch((e) => console.error("[prev closes]", e.message)), { timezone: "Asia/Kolkata" });
 
+// ---- Likely pick (09:28) -------------------------------------------------------
+// Two minutes before the 09:30 scan, run the same rules on the prices so far
+// and save the top 3 candidates, so the user can open the order screen early.
+// Only a preview: the 09:30 scan decides (price, stop, entry rule). No alerts.
+let likelyAt = null;
+async function runLikely(time = "09:30") {
+  const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const now = indiaTime();
+  let losers = null, features = null, source = "nse";
+  if (Date.now() - nseBlockedAt > 15 * 60000) {
+    losers = await withTimeout(withBrowserJob(() => fetchLosers()), 45000, "NSE losers list").catch(() => null);
+  }
+  if (!losers) {
+    const u = await upstoxLosers(date, now);
+    losers = u.losers; features = u.features; source = "upstox";
+  }
+  const news = await (source === "nse" ? withBrowserJob(() => scanNews()) : scanNews({ live: false })).catch(() => null);
+  const cfg = { ...(SLOT_STRATEGIES[time] || STRATEGY), picks: 3 };
+  // last COMPLETED 5-minute candle (at 09:28 that is 09:20-09:25), so nothing waits
+  const m = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5)), m5 = m - (m % 5);
+  const scanTime = `${String(Math.floor(m5 / 60)).padStart(2, "0")}:${String(m5 % 60).padStart(2, "0")}`;
+  const recs = await buildRecommendations({ losers }, { cfg, news, features, scanTime });
+  const day = await getToday();
+  day.likely = {
+    for: time, at: now, source,
+    note: recs.note || null,
+    candidates: (recs.topPicks || []).map((p) => ({ symbol: p.symbol, changePct: Number(p.currentChange.toFixed(2)), price: p.entry, newsBasis: p.newsBasis ?? null })),
+  };
+  await saveToday(day);
+  likelyAt = new Date().toISOString();
+  const c = day.likely.candidates;
+  return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}` : `no likely pick: ${recs.note || "-"}`;
+}
+cron.schedule("28 9 * * 1-5", () => {
+  if (scanning) return;
+  logJob("likely 09:30", "schedule", () => withTimeout(runLikely("09:30"), 75000, "likely pick")).catch((e) => console.error("[likely]", e.message));
+}, { timezone: "Asia/Kolkata" });
+app.post("/api/likely", async (_, res, next) => {
+  try { res.json({ result: await logJob("likely 09:30", "manual", () => runLikely("09:30")) }); } catch (e) { next(e); }
+});
+
 // Pre-warm 3 minutes before each slot: open the NSE session (where the 403
 // refusals happened) at 09:27 / 12:57, retrying there, so the scan at the
 // slot time only fetches data. backtest/scan_time_test.js: the 09:30 rule is
@@ -326,7 +367,7 @@ app.get("/api/results", async (_, res, next) => {
   }
 });
 
-app.get("/api/status", (_, res) => res.json({ scan: scanState, serverStartedAt: serverStartedAt, now: new Date().toISOString() }));
+app.get("/api/status", (_, res) => res.json({ scan: scanState, likelyAt: likelyAt, serverStartedAt: serverStartedAt, now: new Date().toISOString() }));
 
 // Recent job runs (scans, brief, monthly) with trigger, duration and result
 app.get("/api/jobs", async (req, res, next) => {

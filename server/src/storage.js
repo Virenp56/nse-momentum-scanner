@@ -25,6 +25,7 @@ export async function saveToday(data) {
     scans: data.scans || [],
     recommendations: data.recommendations || {},
     failed: data.failed || {}, // slot scans that failed after retries
+    likely: data.likely || null, // 09:28 preview of the 09:30 pick
   };
   return setDoc(keyFor(date), day);
 }

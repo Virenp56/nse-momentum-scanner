@@ -90,7 +90,7 @@ export default function App() {
   // Poll the server's scan status: show progress while a scan runs and
   // reload the day as soon as it finishes.
   useEffect(() => {
-    let wasRunning = false, stop = false, timer;
+    let wasRunning = false, stop = false, timer, lastLikely;
     const poll = async () => {
       try {
         const r = await api.get('/status');
@@ -98,6 +98,9 @@ export default function App() {
         setServerScan(s);
         if (wasRunning && !s?.running) refresh();
         wasRunning = !!s?.running;
+        // a new 09:28 likely pick was saved: reload the day to show it
+        if (r.data?.likelyAt && r.data.likelyAt !== lastLikely) { if (lastLikely !== undefined) refresh(); lastLikely = r.data.likelyAt; }
+        else if (lastLikely === undefined) lastLikely = r.data?.likelyAt || null;
       } catch { /* server asleep or restarting: try again */ }
       if (!stop) timer = setTimeout(poll, document.hidden ? 30000 : wasRunning ? 3000 : 15000);
     };

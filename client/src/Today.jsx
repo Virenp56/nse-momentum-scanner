@@ -66,6 +66,49 @@ const DEFAULT_SL_PCT = 1;
 // 15:15; backtest/stop_size_test.js: 1% stop + 0.5% target = -58.6% at 09:30)
 const DEFAULT_TARGET_PCT = 0.5;
 
+// 09:28 preview of the 09:30 pick: the same rules on the prices so far.
+// Lets the user open the order screen early; the 09:30 card decides.
+function LikelyPick({ likely, slot }) {
+  const [first, ...rest] = likely.candidates || [];
+  return (
+    <section className="card likely-card">
+      <div className="trade-head">
+        <div>
+          <span className="pill">LIKELY PICK · PREVIEW</span>
+          {first ? (
+            <>
+              <h2 className="trade-symbol">{first.symbol}</h2>
+              <span className="neg">{pct(first.changePct)} at {likely.at}</span>
+              {first.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
+            </>
+          ) : (
+            <h2 className="trade-symbol">No stock yet</h2>
+          )}
+        </div>
+        <div className="trade-time">
+          <span className="label">CONFIRMED AT</span>
+          <b>{slot}</b>
+        </div>
+      </div>
+      {first ? (
+        <>
+          <p className="likely-text">
+            Open the <b>{first.symbol}</b> order screen in Groww now (intraday / MIS, sell). Price about <b>{inr(first.price)}</b>; the real price and stop come on the {fmtSlot(slot)} card.
+          </p>
+          {rest.length > 0 && (
+            <p className="muted likely-text">If it changes at {fmtSlot(slot)}, the next in line: {rest.map((c) => `${c.symbol} (${pct(c.changePct)})`).join(', ')}.</p>
+          )}
+          <div className="alert soft">
+            Do not sell yet: this is a preview. When the {fmtSlot(slot)} card shows <b>{first.symbol}</b>, the sooner you sell the better (tested: a market sell by about 9:31 made +37.6% over 4 years, by 9:33 with the card’s rule +25%).
+          </div>
+        </>
+      ) : (
+        <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one.</p>
+      )}
+    </section>
+  );
+}
+
 function TradePlan({ pick }) {
   const [showWhy, setShowWhy] = useState(false);
   const [mine, setMine] = useState(null); // numbers from the calculator
@@ -279,6 +322,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       {scanTimes.map((t) => {
         const scan = day?.scans?.find((s) => s.time === t);
         const slotPicks = picks.filter((p) => p.pickTime === t);
+        if (!slotPicks.length && !scan && day?.likely?.for === t) return <LikelyPick key={`likely-${t}`} likely={day.likely} slot={t} />;
         const info = SLOT_INFO[t] || { title: `${t} pick`, sub: '' };
         if (slotPicks.length) return slotPicks.map((p) => <TradePlan key={`${t}-${p.symbol}`} pick={p} />);
         return (

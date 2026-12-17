@@ -2056,3 +2056,7 @@ footer {
 .calc-note { font-size: 11px; }
 .calc-empty { margin: 0; }
 @media (min-width: 640px) { .calc-inputs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* 09:28 likely pick (preview) */
+.likely-card { border: 1px dashed rgba(80, 140, 255, 0.55); }
+.likely-text { margin: 8px 0; font-size: 13px; }
