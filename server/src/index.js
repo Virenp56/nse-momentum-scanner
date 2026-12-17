@@ -302,23 +302,33 @@ app.post("/api/likely", async (_, res, next) => {
   try { res.json({ result: await logJob("likely 09:30", "manual", () => runLikely("09:30")) }); } catch (e) { next(e); }
 });
 
-// Pre-warm 3 minutes before each slot: open the NSE session (where the 403
-// refusals happened) at 09:27 / 12:57, retrying there, so the scan at the
-// slot time only fetches data. backtest/scan_time_test.js: the 09:30 rule is
-// very sensitive to the scan time (09:25 +41%, 09:30 +65%, 09:35 +14% over 4
-// years), so the scan itself stays exactly at the slot time.
+// NSE check before each slot (2026-12-17): at slot-6 min (09:24) open the NSE
+// session (where the 403 refusals happen) and keep it open until slot+3, so
+// both the 09:28 likely-pick scan and the 09:30 scan reuse it. The result
+// picks the data source for both: NSE if it answered, the Upstox backup if it
+// was blocked. Only if 09:24 was blocked, check again at slot-3 (09:27): if
+// NSE has recovered, both scans go back to NSE. The scans themselves stay at
+// their tested times (backtest/scan_time_test.js, early_entry_test.js).
+const warmUp = (time, label, holdMs) =>
+  logJob(`warm-up ${time}`, "schedule", () => prewarmNse(holdMs).then(() => {
+    nseBlockedAt = 0;
+    return `${label}: NSE ready - scans use NSE`;
+  })).catch((e) => {
+    nseBlockedAt = Date.now();
+    console.error(`[warm-up ${time}]`, e.message);
+    logNote(`warm-up ${time}`, "schedule", `${label}: NSE blocked - scans use the Upstox backup`, false).catch(() => {});
+  });
 for (const time of scanTimes) {
   const [hour, minute] = time.split(":").map(Number);
-  const t = hour * 60 + minute - 3;
-  cron.schedule(
-    `${t % 60} ${Math.floor(t / 60)} * * 1-5`,
-    () => {
-      prefetchPrevCloses().catch((e) => console.error("[prev closes]", e.message));
-      logJob(`warm-up ${time}`, "schedule", () => prewarmNse(4 * 60000).then(() => { nseBlockedAt = 0; return "NSE session ready"; }))
-        .catch((e) => { nseBlockedAt = Date.now(); console.error(`[warm-up ${time}]`, e.message); });
-    },
-    { timezone: "Asia/Kolkata" }
-  );
+  const slot = hour * 60 + minute, early = slot - 6, recheck = slot - 3;
+  cron.schedule(`${early % 60} ${Math.floor(early / 60)} * * 1-5`, () => {
+    prefetchPrevCloses().catch((e) => console.error("[prev closes]", e.message));
+    warmUp(time, "first check", (slot + 3 - early) * 60000);
+  }, { timezone: "Asia/Kolkata" });
+  cron.schedule(`${recheck % 60} ${Math.floor(recheck / 60)} * * 1-5`, () => {
+    if (!nseBlockedAt || Date.now() - nseBlockedAt > 10 * 60000) return; // first check was fine
+    warmUp(time, "re-check", (slot + 3 - recheck) * 60000);
+  }, { timezone: "Asia/Kolkata" });
 }
 
 // Catch-up: if a slot scan is missing a few minutes after its time (the
