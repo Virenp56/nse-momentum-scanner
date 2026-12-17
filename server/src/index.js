@@ -4,7 +4,7 @@ import express from "express";
 import cors from "cors";
 import cron from "node-cron";
 import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser, fetch1mForDate } from "./nse.js";
-import { upstoxLosers, prefetchPrevCloses } from "./upstoxScan.js";
+import { upstoxLosers, prefetchPrevCloses, oneMinuteLosers, fnoUniverse } from "./upstoxScan.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
 import crypto from "crypto";
@@ -269,37 +269,38 @@ let likelyAt = null;
 async function runLikely(time = "09:30") {
   const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   const now = indiaTime();
-  let losers = null, features = null, source = "nse";
+  const nowMin = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5));
+  // Candidates: NSE's live F&O losers list (top 20), or every F&O stock if
+  // NSE is blocked. Ranked on 1-MINUTE prices up to now (at 09:28: the
+  // candles to 09:28). backtest/likely_1m_test.js, 4 years: the preview
+  // then matches the 09:30 pick on 89% of days (81% with the 09:25 5-minute
+  // candle), routine result about the same (+90% vs +89%).
+  let symbols = null, source = "nse";
   if (Date.now() - nseBlockedAt > 15 * 60000) {
-    losers = await withTimeout(withBrowserJob(() => fetchLosers()), 45000, "NSE losers list").catch(() => null);
+    const l = await withTimeout(withBrowserJob(() => fetchLosers()), 45000, "NSE losers list").catch(() => null);
+    const list = (l?.FOSec?.data || []).map((x) => x.symbol).filter(Boolean);
+    if (list.length) symbols = list;
   }
-  if (!losers) {
-    const u = await upstoxLosers(date, now);
-    losers = u.losers; features = u.features; source = "upstox";
-  }
+  if (!symbols) { symbols = await fnoUniverse(); source = "upstox"; }
+  const u = await oneMinuteLosers(symbols, date, nowMin);
   const news = await (source === "nse" ? withBrowserJob(() => scanNews()) : scanNews({ live: false })).catch(() => null);
   const cfg = { ...(SLOT_STRATEGIES[time] || STRATEGY), picks: 3 };
-  // last COMPLETED 5-minute candle (at 09:28 that is 09:20-09:25), so nothing waits
-  const m = Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5)), m5 = m - (m % 5);
-  const scanTime = `${String(Math.floor(m5 / 60)).padStart(2, "0")}:${String(m5 % 60).padStart(2, "0")}`;
-  const recs = await buildRecommendations({ losers }, { cfg, news, features, scanTime });
-  // Entry price for the early-entry routine: the latest 1-minute close (at
-  // 09:28 that is the 09:27 candle), fresher than the 5-minute candle used
-  // for the ranking. Stop 1% above it (backtest/early_entry_test.js).
+  const recs = await buildRecommendations({ losers: u.losers }, { cfg, news, features: u.features });
   const sl = cfg.slPct ?? 1;
-  const candidates = await Promise.all((recs.topPicks || []).map(async (p) => {
-    const b = await fetch1mForDate(p.symbol, date).catch(() => []);
-    const last = b.at(-1);
-    const price = last ? last.c : p.entry;
+  const candidates = (recs.topPicks || []).map((p) => {
+    const f = u.features.get(p.symbol) || {};
+    const price = f.ltp ?? p.entry;
     return {
       symbol: p.symbol, changePct: Number(p.currentChange.toFixed(2)), newsBasis: p.newsBasis ?? null,
-      price, priceAt: last ? `${String(Math.floor((last.t + 1) / 60)).padStart(2, "0")}:${String((last.t + 1) % 60).padStart(2, "0")}` : now,
+      price, priceAt: f.priceAt || now,
       stopPct: sl, stopPrice: Math.round(price * (1 + sl / 100) * 20) / 20,
-      recent10mCr: p.raw?.recent10mCr ?? null, turnoverCr: p.raw?.turnoverCr ?? null,
+      recent10mCr: f.recent10mCr ?? null, turnoverCr: f.turnoverCr != null ? Number(f.turnoverCr.toFixed(1)) : null,
     };
-  }));
+  });
   const day = await getToday();
-  day.likely = { for: time, at: now, source, note: recs.note || null, candidates };
+  // if many stocks failed to load (Upstox throttling), say so on the card
+  const coverage = { loaded: u.loaded, total: symbols.length };
+  day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage };
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;

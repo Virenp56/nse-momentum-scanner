@@ -70,8 +70,11 @@ const DEFAULT_TARGET_PCT = 0.5;
 // Lets the user open the order screen early; the 09:30 card decides.
 function LikelyPick({ likely, slot }) {
   const [first, ...rest] = likely.candidates || [];
+  const cov = likely.coverage;
+  const partial = cov && cov.total && cov.loaded < cov.total * 0.8;
   return (
     <section className="card likely-card">
+      {partial && <div className="alert soft">Prices loaded for only {cov.loaded} of {cov.total} stocks: this preview may be wrong. Wait for the {fmtSlot(slot)} card.</div>}
       <div className="trade-head">
         <div>
           <span className="pill">LIKELY PICK · {likely.at}</span>

@@ -355,7 +355,7 @@ export async function fetch1mForDate(symbol, date) {
   const now = Date.now();
   return (json?.data?.candles || [])
     .filter(([ts]) => String(ts).slice(0, 10) === date && new Date(ts).getTime() + 60 * 1000 <= now)
-    .map(([ts, o, h, l, c]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c }))
+    .map(([ts, o, h, l, c, v]) => ({ t: Number(String(ts).slice(11, 13)) * 60 + Number(String(ts).slice(14, 16)), o, h, l, c, v: v || 0 }))
     .sort((a, b) => a.t - b.t);
 }
 

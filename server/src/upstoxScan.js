@@ -7,7 +7,7 @@
 // Previous closes are fetched once a day (prefetchPrevCloses) and saved.
 
 import { getDoc, setDoc } from "./db.js";
-import { fetch5mForDate, getIsinMap, timedFetch } from "./nse.js";
+import { fetch5mForDate, fetch1mForDate, getIsinMap, timedFetch } from "./nse.js";
 import { stockFeatures } from "./recommendations.js";
 
 const istDate = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
@@ -122,4 +122,38 @@ export async function upstoxLosers(date, time) {
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: Math.round((f.turnoverCr * 1e7) / (f.vwap || f.ltp)) }));
   return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, total: symbols.length, ms: Date.now() - t0 };
+}
+
+// Features from 1-MINUTE candles up to `uptoMin` (minutes since midnight IST)
+// for the given symbols, as backtest/likely_1m_test.js ranks the 09:28
+// preview: price = last 1-minute close, % change vs the previous close,
+// traded value = volume so far x price. Waits a few seconds for the minute
+// ending at uptoMin to be published. Returns { losers, features, loaded }.
+export async function oneMinuteLosers(symbols, date, uptoMin) {
+  const prev = await prefetchPrevCloses(date);
+  const live = date === istDate();
+  const rows = await pool(symbols.filter((s) => prev[s]), 8, async (s) => {
+    let bars = [];
+    for (let i = 0; i < 3; i++) {
+      bars = (await fetch1mForDate(s, date)).filter((b) => b.t + 1 <= uptoMin);
+      // wait for the minute ending at uptoMin only during market hours
+      if (!live || uptoMin > 15 * 60 + 30 || bars.at(-1)?.t >= uptoMin - 1) break;
+      await sleep(3000);
+    }
+    if (!bars.length) return null;
+    const ltp = bars.at(-1).c;
+    let pv = 0, vol = 0;
+    for (const b of bars) { pv += ((b.h + b.l + b.c) / 3) * b.v; vol += b.v; }
+    const f = stockFeatures({ symbol: s, ltp, pChange: ((ltp - prev[s]) / prev[s]) * 100, vwap: vol ? pv / vol : ltp, totalTradedQty: vol, candles5m: [] });
+    f.turnoverCr = (vol * ltp) / 1e7; // as in the backtest
+    f.recent10mCr = bars.slice(-10).reduce((a, b) => a + b.v * b.c, 0) / 1e7;
+    f.priceAt = `${String(Math.floor((bars.at(-1).t + 1) / 60)).padStart(2, "0")}:${String((bars.at(-1).t + 1) % 60).padStart(2, "0")}`;
+    f.priceFrom = "1m candle";
+    return f;
+  });
+  const feats = rows.filter(Boolean);
+  const features = new Map(feats.map((f) => [f.symbol, f]));
+  const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
+    .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: 0 }));
+  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length };
 }
