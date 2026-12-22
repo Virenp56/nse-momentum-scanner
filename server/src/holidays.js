@@ -53,7 +53,10 @@ export async function marketStatus() {
   if (cache.day === day && cache.result && cache.result.source !== "assumed") return cache.result;
   const saved = await getDoc("holidays").catch(() => null);
   let result;
-  if (saved?.list?.length) {
+  // a list without any date in the current year is out of date (e.g. NSE
+  // blocked the download around New Year): fall back to the price check
+  const current = (saved?.list || []).some((x) => x.date.slice(0, 4) === day.slice(0, 4));
+  if (current) {
     const h = saved.list.find((x) => x.date === day);
     result = h ? { open: false, reason: `NSE holiday: ${h.name}`, source: "NSE holiday list" } : { open: true, reason: "trading day", source: "NSE holiday list" };
   } else if (istMin() >= 9 * 60 + 18) {
