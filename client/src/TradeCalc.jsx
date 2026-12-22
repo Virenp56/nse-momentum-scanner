@@ -29,6 +29,23 @@ function saveNum(key, v) {
 // left open until their square-off time.
 export const BROKER = "Groww";
 const growwBrokerage = (value) => Math.max(5, Math.min(20, value * 0.001));
+// Charges of ONE order (the entry leg), which Groww blocks together with the
+// margin when the order is placed. isSell: a short's entry is a sell.
+export function oneOrderCharges(value, isSell) {
+  const brokerage = growwBrokerage(value);
+  const exchange = value * 0.0000307, sebi = value * 0.000001, ipft = value * 0.000001;
+  const gst = (brokerage + exchange + sebi + ipft) * 0.18;
+  return brokerage + exchange + sebi + ipft + gst + (isSell ? value * 0.00025 : value * 0.00003);
+}
+// Largest quantity whose margin (value / leverage) plus one order's charges
+// fits in the capital (user's Groww orders failed by one share otherwise).
+export function affordableQty(capital, leverage, price, isSell) {
+  const lev = leverage || 1;
+  let q = Math.floor((capital * lev) / price);
+  while (q > 0 && (q * price) / lev + oneOrderCharges(q * price, isSell) > capital) q--;
+  return q;
+}
+
 export function intradayCharges(sellValue, buyValue) {
   const brokerage = growwBrokerage(sellValue) + growwBrokerage(buyValue);
   const stt = sellValue * 0.00025;
@@ -83,7 +100,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
     const entry = num(entryS), sl = num(slS), tgt = num(tgtS);
     const isShort = side === 'sell';
     if (!(entry > 0)) return null;
-    const qty = Math.floor((capital * (leverage || 1)) / entry);
+    const qty = affordableQty(capital, leverage, entry, isShort);
     const position = qty * entry;
     const stop = sl > 0 ? roundTick(entry * (1 + (isShort ? sl : -sl) / 100)) : null;
     const target = tgt > 0 ? roundTick(entry * (1 + (isShort ? -tgt : tgt) / 100)) : null;
@@ -94,6 +111,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
     };
     return {
       entry, qty, position, margin: leverage ? position / leverage : position, stop, target,
+      entryCharges: oneOrderCharges(position, isShort),
       atStop: stop ? result(stop) : null,
       atTarget: target ? result(target) : null,
       perPct: position / 100,
@@ -133,7 +151,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
       {c ? (
         <div className="calc-out">
           <div className="calc-row"><span>Quantity</span><b>{c.qty} shares <CopyBtn value={c.qty} label="Copy quantity" /></b></div>
-          <div className="calc-row"><span>Position · margin used</span><b>{inr(c.position, 0)} · {inr(c.margin, 0)}</b></div>
+          <div className="calc-row"><span>Position · margin used <small>(+ {inr(c.entryCharges, 0)} kept for this order’s charges)</small></span><b>{inr(c.position, 0)} · {inr(c.margin, 0)}</b></div>
           <div className="calc-row"><span>Stop-loss price</span><b className="neg">{c.stop ? inr(c.stop) : '—'} {c.stop && <CopyBtn value={plain(c.stop)} label="Copy stop-loss price" />}</b></div>
           {c.atStop && (
             <div className="calc-row"><span>If stopped <small>(gross {signed(c.atStop.gross)}, charges {inr(c.atStop.charges, 0)})</small></span><b className="neg">{signed(c.atStop.net)}</b></div>
