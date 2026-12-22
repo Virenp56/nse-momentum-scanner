@@ -332,6 +332,12 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       <ScanProgress scan={serverScan} />
 
       {scanTimes.map((t) => {
+        if (day?.closed) return (
+          <section className="card slot-card" key={`closed-${t}`}>
+            <div className="section-heading"><div><h2>Market closed today</h2><span>{day.closed.reason}</span></div></div>
+            <Empty text="No recommendation today: the market is closed. The next pick comes on the next trading day." />
+          </section>
+        );
         const scan = day?.scans?.find((s) => s.time === t);
         const slotPicks = picks.filter((p) => p.pickTime === t);
         if (!slotPicks.length && !scan && day?.likely?.for === t) return <LikelyPick key={`likely-${t}`} likely={day.likely} slot={t} />;

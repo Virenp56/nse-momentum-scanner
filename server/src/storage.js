@@ -26,6 +26,7 @@ export async function saveToday(data) {
     recommendations: data.recommendations || {},
     failed: data.failed || {}, // slot scans that failed after retries
     likely: data.likely || null, // 09:28 preview of the 09:30 pick
+    closed: data.closed || null, // exchange holiday: { reason, at }
   };
   return setDoc(keyFor(date), day);
 }

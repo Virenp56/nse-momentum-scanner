@@ -18,6 +18,23 @@ import {
 import { MONTHLY } from "./strategyConfig.js";
 import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
 import { logJob, getJobs, logServerStart, serverStartedAt, logNote } from "./jobs.js";
+import { marketStatus, refreshHolidays } from "./holidays.js";
+
+// Exchange holidays: every morning job asks this first. Returns the reason
+// when the market is closed today (and notes it on the day once), else null.
+let closedNoted = null;
+async function closedToday() {
+  const st = await marketStatus().catch(() => ({ open: true }));
+  if (st.open) return null;
+  const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  if (closedNoted !== day) {
+    closedNoted = day;
+    logNote("market check", "schedule", `closed: ${st.reason} - no scans today`).catch(() => {});
+    const d = await getToday().catch(() => null);
+    if (d && !d.closed) { d.closed = { reason: st.reason, at: new Date().toISOString() }; await saveToday(d).catch(() => {}); }
+  }
+  return st.reason;
+}
 
 const withTimeout = (p, ms, label) => Promise.race([
   p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)),
@@ -250,10 +267,21 @@ for (const time of scanTimes) {
   const [hour, minute] = time.split(":");
   cron.schedule(
     `${minute} ${hour} * * 1-5`,
-    () => loggedScan(time, "schedule").catch(console.error),
+    async () => { if (await closedToday()) return; loggedScan(time, "schedule").catch(console.error); },
     { timezone: "Asia/Kolkata" }
   );
 }
+
+// NSE trading holidays, refreshed 08:45 on weekdays (and at start-up)
+cron.schedule("45 8 * * 1-5", () => logJob("holidays", "schedule", () => refreshHolidays().then((l) => `${l.length} NSE holidays saved`))
+  .catch((e) => console.error("[holidays]", e.message)), { timezone: "Asia/Kolkata" });
+setTimeout(() => refreshHolidays().catch(() => {}), 45000);
+// 09:20: say in the job log whether today is a trading day
+cron.schedule("20 9 * * 1-5", async () => {
+  const st = await marketStatus().catch((e) => ({ open: true, reason: `check failed: ${e.message}` }));
+  if (st.open) logNote("market check", "schedule", `open (${st.reason})`).catch(() => {});
+  else await closedToday();
+}, { timezone: "Asia/Kolkata" });
 
 // Previous closes for the Upstox backup scan (Upstox only, ~30 s), 08:50 IST.
 cron.schedule("50 8 * * 1-5", () => logJob("prev closes", "schedule", async () => {
@@ -306,8 +334,8 @@ async function runLikely(time = "09:30") {
   const c = day.likely.candidates;
   return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}` : `no likely pick: ${recs.note || "-"}`;
 }
-cron.schedule("28 9 * * 1-5", () => {
-  if (scanning) return;
+cron.schedule("28 9 * * 1-5", async () => {
+  if (scanning || (await closedToday())) return;
   logJob("likely 09:30", "schedule", () => withTimeout(runLikely("09:30"), 75000, "likely pick")).catch((e) => console.error("[likely]", e.message));
 }, { timezone: "Asia/Kolkata" });
 app.post("/api/likely", async (_, res, next) => {
@@ -333,11 +361,13 @@ const warmUp = (time, label, holdMs) =>
 for (const time of scanTimes) {
   const [hour, minute] = time.split(":").map(Number);
   const slot = hour * 60 + minute, early = slot - 6, recheck = slot - 3;
-  cron.schedule(`${early % 60} ${Math.floor(early / 60)} * * 1-5`, () => {
+  cron.schedule(`${early % 60} ${Math.floor(early / 60)} * * 1-5`, async () => {
+    if (await closedToday()) return;
     prefetchPrevCloses().catch((e) => console.error("[prev closes]", e.message));
     warmUp(time, "first check", (slot + 3 - early) * 60000);
   }, { timezone: "Asia/Kolkata" });
-  cron.schedule(`${recheck % 60} ${Math.floor(recheck / 60)} * * 1-5`, () => {
+  cron.schedule(`${recheck % 60} ${Math.floor(recheck / 60)} * * 1-5`, async () => {
+    if (await closedToday()) return;
     if (!nseBlockedAt || Date.now() - nseBlockedAt > 10 * 60000) return; // first check was fine
     warmUp(time, "re-check", (slot + 3 - recheck) * 60000);
   }, { timezone: "Asia/Kolkata" });
@@ -354,7 +384,7 @@ for (const time of scanTimes) {
     cron.schedule(
       `${t % 60} ${Math.floor(t / 60)} * * 1-5`,
       async () => {
-        if (scanning || slotInFlight.has(time)) return;
+        if (scanning || slotInFlight.has(time) || (await closedToday())) return;
         const day = await getToday().catch(() => null);
         if (!day || day.scans?.some((s) => s.time === time)) return;
         loggedScan(time, "catch-up").catch((e) => console.error(`[catch-up ${time}]`, e.message));
@@ -535,6 +565,8 @@ const isWeekday = () => ![0, 6].includes(istNowParts().weekday);
 
 const scanJob = (time) => async () => {
   if (!isWeekday()) return "skipped: weekend";
+  const closed = await closedToday();
+  if (closed) return `skipped: ${closed}`;
   const day = await getToday();
   if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
   const after = await runScanWithRetry(time);
