@@ -525,7 +525,7 @@ cron.schedule("10 9 * * 1-5", () => logJob("brief", "schedule", () => buildBrief
   timezone: "Asia/Kolkata",
 });
 
-const briefResult = (b) => `brief built${b?.errors?.length ? ` (${b.errors.length} source errors: ${b.errors.map((e) => e.split(":")[0]).join(", ")})` : ""}`;
+const briefResult = (b) => `brief built${b?.newsSource === "BSE" ? ", results and ex-dates from BSE" : ""}${b?.errors?.length ? ` (${b.errors.length} source errors: ${b.errors.map((e) => e.split(":")[0]).join(", ")})` : ""}`;
 let briefBuilding = null;
 app.get("/api/brief", async (_, res, next) => {
   try {

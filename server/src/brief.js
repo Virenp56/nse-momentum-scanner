@@ -8,6 +8,7 @@
 
 import { fetchNseJson, fetchAllIndices, withBrowserJob, timedFetch } from "./nse.js";
 import { getDoc, setDoc } from "./db.js";
+import { bseNews } from "./bseNews.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
@@ -129,19 +130,27 @@ async function buildBriefNow() {
   const today = istToday();
   const lastSession = prevWeekday(today);
   const errors = [];
+  // Once NSE refuses the session, the other NSE lists would each spend ~30 s
+  // on the same refusal (a 203 s brief on 2026-12-23): skip them instead.
+  let refused = false;
+  const nse = (name, fn) => safe(name, async () => {
+    if (refused) throw new Error("skipped, NSE is blocking");
+    try { return await fn(); } catch (e) { refused ||= /Warmup Failed/.test(e.message); throw e; }
+  }, errors);
 
   // One source at a time: the NSE ones share one browser, and running them
   // together pushed a 512 MB host (Render free plan) out of memory.
   const global = await safe("global", async () => (await Promise.all(GLOBAL.map(([s, n]) => yahoo(s, n).catch(() => ({ name: n, symbol: s, last: null, changePct: null }))))), errors);
-  const indices = await safe("indices", () => fetchAllIndices(), errors);
-  const preopen = await safe("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"), errors);
-  const fiidii = await safe("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"), errors);
+  const indices = await nse("indices", () => fetchAllIndices());
+  const preopen = await nse("pre-open", () => fetchNseJson("https://www.nseindia.com/api/market-data-pre-open?key=FO"));
+  const fiidii = await nse("FII/DII", () => fetchNseJson("https://www.nseindia.com/api/fiidiiTradeReact"));
   const ban = await safe("ban list", () => banList(), errors);
-  const meetings = await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors);
-  const actions = await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors);
-  const announcements = await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors);
-  const deals = await safe("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"), errors);
-
+  const meetings = await nse("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)));
+  const actions = await nse("corporate actions", () => fetchNseJson(ACTIONS_URL));
+  const announcements = await nse("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)));
+  const deals = await nse("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"));
+  // Results and ex-dates also exist at BSE: used when NSE's lists failed
+  const backup = meetings && actions ? null : await safe("BSE backup news", () => bseNews(today, lastSession), errors);
 
   const idx = (name) => {
     const i = (indices || []).find((x) => (x.index || "").trim() === name);
@@ -172,8 +181,8 @@ async function buildBriefNow() {
     })),
     ban: ban || { forDate: null, symbols: [] },
     ...keepLastGoodNews({
-      meetings: meetings && mapMeetings(meetings),
-      actions: actions && mapActions(actions, today),
+      meetings: meetings ? mapMeetings(meetings) : backup?.meetings || null,
+      actions: actions ? mapActions(actions, today) : backup?.actions || null,
       announcements: announcements && mapAnnouncements(announcements, lastSession),
     }, await getBrief().catch(() => null), today, lastSession),
     deals: [
@@ -184,6 +193,7 @@ async function buildBriefNow() {
       qty: Number(d.qty), price: Number(d.watp), valueCr: Math.round((Number(d.qty) * Number(d.watp)) / 1e5) / 100,
       date: nseDate(d.date)?.date || d.date,
     })),
+    newsSource: meetings && actions ? "NSE" : backup ? "BSE" : null,
     errors,
   };
 
@@ -214,7 +224,12 @@ export async function scanNews({ live = true } = {}) {
   const today = istToday();
   const lastSession = prevWeekday(today);
   const errors = live ? [] : ["NSE blocked: news from the saved brief"];
-  const saved = await getBrief().catch(() => null);
+  let saved = await getBrief().catch(() => null);
+  if (!live && (newsAsOf(saved, "meetings") !== today || newsAsOf(saved, "actions") !== today)) {
+    // the 09:10 brief has no lists from today: ask BSE now, for 10 s at most
+    const b = await safe("BSE backup news", () => Promise.race([bseNews(today, lastSession), new Promise((_, no) => setTimeout(() => no(new Error("took over 10 s")), 10000))]), errors);
+    if (b) saved = { ...(saved || {}), ...b, date: today, announcements: saved?.announcements || [], newsAsOf: { ...(saved?.newsAsOf || {}), meetings: today, actions: today }, newsSource: "BSE" };
+  }
   const fallback = saved?.date && saved.date >= addDays(today, -4) ? saved : null;
 
   const meetings = live ? await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors) : null;
@@ -240,7 +255,7 @@ export async function scanNews({ live = true } = {}) {
     announcements: n ? n.v : [],
     ban: ban || (fallback?.ban?.forDate === today ? fallback.ban : { forDate: null, symbols: [] }),
     deals: fallback?.date === today ? fallback.deals || [] : [],
-    check: { at: new Date().toISOString(), source, savedBrief: m?.from || a?.from || null, errors },
+    check: { at: new Date().toISOString(), source, savedBrief: m?.from || a?.from || null, from: live ? "NSE" : fallback?.newsSource || null, errors },
   };
 }
 
