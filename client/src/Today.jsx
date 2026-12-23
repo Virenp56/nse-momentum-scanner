@@ -3,7 +3,7 @@
 // position size for your capital, news / event flags and a market snapshot.
 import { useEffect, useState } from 'react';
 import { OutcomeLine } from './Outcome';
-import { TradeCalc, CopyBtn } from './TradeCalc';
+import { TradeCalc, CopyBtn, MoveStopStep } from './TradeCalc';
 import { api } from './api';
 import { Empty, Flags } from './components';
 
@@ -89,6 +89,7 @@ function NotConfirmed({ sold, now }) {
 // 09:28 preview of the 09:30 pick: the same rules on the prices so far.
 // Lets the user open the order screen early; the 09:30 card decides.
 function LikelyPick({ likely, slot }) {
+  const [mine, setMine] = useState(null); // numbers from the calculator
   const [first, ...rest] = likely.candidates || [];
   const cov = likely.coverage;
   const partial = cov && cov.total && cov.loaded < cov.total * 0.8;
@@ -121,13 +122,14 @@ function LikelyPick({ likely, slot }) {
             <div><small>Exit by</small><b>15:15</b></div>
           </div>
           <h3 className="calc-title">Your trade</h3>
-          <TradeCalc side="sell" entry={first.price} slPct={first.stopPct || DEFAULT_SL_PCT} testedSlPct={first.stopPct || 1} targetPct={DEFAULT_TARGET_PCT}>
+          <TradeCalc key={first.symbol} symbol={first.symbol} onChange={setMine} side="sell" entry={first.price} slPct={first.stopPct || DEFAULT_SL_PCT} testedSlPct={first.stopPct || 1} targetPct={DEFAULT_TARGET_PCT}>
             {(c) => <SizeCheck position={c.position} recentCr={first.recent10mCr} dayCr={first.turnoverCr} />}
           </TradeCalc>
           <ol className="steps">
             <li>Open <b>{first.symbol}</b> in Groww (intraday / MIS).</li>
             <li>At about <b>9:29</b>, <b>SELL at MARKET</b>. Type your fill into <b>Actual entry</b> above, then place the <b>stop-loss buy (SL-M)</b> it shows.</li>
             <li>At {fmtSlot(slot)} the confirmed card appears. <b>Same stock:</b> hold until 15:15 unless stopped. <b>Different stock:</b> buy {first.symbol} back at about 9:31 and do not take the new one.</li>
+            <MoveStopStep t={mine} />
           </ol>
           {rest.length > 0 && (
             <p className="muted likely-text">Next in line if the pick changes: {rest.map((c) => `${c.symbol} (${pct(c.changePct)}, ${inr(c.price)})`).join(', ')}.</p>
@@ -207,7 +209,7 @@ function TradePlan({ pick }) {
       </div>
 
       <h3 className="calc-title">Your trade</h3>
-      <TradeCalc side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={DEFAULT_TARGET_PCT} onChange={setMine}>
+      <TradeCalc symbol={pick.symbol} side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={DEFAULT_TARGET_PCT} onChange={setMine}>
         {(c) => (
           <>
             {c.stop && Math.abs(c.stop - recStop) >= 0.05 && (
@@ -238,6 +240,7 @@ function TradePlan({ pick }) {
           </>
         )}
         <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
+        <MoveStopStep t={mine} />
         <li>{target ? <>Book profit at <b>{inr(target)}</b> (your target), or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
       </ol>
 

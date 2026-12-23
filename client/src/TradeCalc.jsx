@@ -88,9 +88,36 @@ const num = (s) => { const v = Number(String(s).replace(/[^0-9.]/g, '')); return
 // Props: side 'sell'|'buy'; entry, slPct, targetPct = defaults (from the pick);
 // allowSide shows a Short/Buy switch (standalone use); onChange gets
 // { qty, entry, stop, target } so the card's steps use the same numbers.
-export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: defSl, testedSlPct, targetPct: defTgt, allowSide = false, onChange, children }) {
+// Once a short is this % in profit, move the stop to the entry price
+// (server/backtest/multi_strategy_test.js, 460 trades, 4 years: full losses
+// 49% -> 30% of trades, result +118% vs +121%; 0.7-0.8% gave about the same).
+export const MOVE_STOP_PCT = 0.75;
+
+// The typed fill price, kept for the day per stock, so the 09:30 card starts
+// with the entry typed on the 09:28 card.
+const istDay = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+function savedEntry(symbol) {
+  try { const v = JSON.parse(localStorage.getItem('entryFill')); return symbol && v?.symbol === symbol && v.day === istDay() ? v.price : null; } catch { return null; }
+}
+function saveEntry(symbol, price) {
+  if (!symbol) return;
+  try { localStorage.setItem('entryFill', JSON.stringify({ symbol, day: istDay(), price })); } catch { /* ignore */ }
+}
+
+// Card step: when to move the stop. t = what TradeCalc reports.
+export function MoveStopStep({ t }) {
+  if (!t?.moveStopAt) return null;
+  if (t.targetFirst) return (
+    <li>Your target closes the trade before the price at which the stop should move ({inr(t.moveStopAt)}). To hold for the bigger falls instead, clear the <b>Target %</b> box.</li>
+  );
+  return (
+    <li>If the price falls to <b>{inr(t.moveStopAt)}</b> ({MOVE_STOP_PCT}% in your favour), <b>move the stop to your entry price, {inr(t.entry)}</b>. After that you risk only charges and slippage.</li>
+  );
+}
+
+export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: defSl, testedSlPct, targetPct: defTgt, allowSide = false, symbol, onChange, children }) {
   const [side, setSide] = useState(sideProp);
-  const [entryS, setEntryS] = useState(defEntry ? String(defEntry) : '');
+  const [entryS, setEntryS] = useState(() => { const v = savedEntry(symbol) || defEntry; return v ? String(v) : ''; });
   const [slS, setSlS] = useState(defSl ? String(defSl) : '');
   const [tgtS, setTgtS] = useState(defTgt ? String(defTgt) : '');
   const [capital, setCapital] = useState(() => readNum('intradayCapital', 20000));
@@ -109,7 +136,10 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
       const charges = isShort ? intradayCharges(entry * qty, exit * qty) : intradayCharges(exit * qty, entry * qty);
       return { gross, charges, net: gross - charges };
     };
+    // only tested for shorts
+    const moveStopAt = isShort && stop ? roundTick(entry * (1 - MOVE_STOP_PCT / 100)) : null;
     return {
+      moveStopAt, targetFirst: !!(moveStopAt && target && target >= moveStopAt),
       entry, qty, position, margin: leverage ? position / leverage : position, stop, target,
       entryCharges: oneOrderCharges(position, isShort),
       atStop: stop ? result(stop) : null,
@@ -120,8 +150,8 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
   }, [entryS, slS, tgtS, capital, leverage, side]);
 
   useEffect(() => {
-    onChange?.(c ? { qty: c.qty, entry: c.entry, stop: c.stop, target: c.target } : null);
-  }, [c?.qty, c?.entry, c?.stop, c?.target]); // eslint-disable-line react-hooks/exhaustive-deps
+    onChange?.(c ? { qty: c.qty, entry: c.entry, stop: c.stop, target: c.target, moveStopAt: c.moveStopAt, targetFirst: c.targetFirst } : null);
+  }, [c?.qty, c?.entry, c?.stop, c?.target, c?.moveStopAt, c?.targetFirst]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const field = (label, value, set, opts = {}) => (
     <label className="calc-field">
@@ -141,7 +171,7 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
         </div>
       )}
       <div className="calc-inputs">
-        {field('Actual entry ₹', entryS, setEntryS, { placeholder: 'fill price', hint: defEntry ? `recommended ${inr(defEntry)}` : null })}
+        {field('Actual entry ₹', entryS, setEntryS, { placeholder: 'fill price', after: (v) => saveEntry(symbol, num(v)), hint: defEntry ? `recommended ${inr(defEntry)}` : null })}
         {field('Stop-loss %', slS, setSlS, { hint: testedSlPct ? `tested ${testedSlPct}%` : 'tested 1% (9:30)' })}
         {field('Target %', tgtS, setTgtS, { placeholder: 'none', hint: 'tested: no target (hold to 15:15)' })}
         {field('Capital ₹', capital ? String(capital) : '', (v) => { const n = num(v); setCapital(n); saveNum('intradayCapital', n); })}
@@ -155,6 +185,9 @@ export function TradeCalc({ side: sideProp = 'sell', entry: defEntry, slPct: def
           <div className="calc-row"><span>Stop-loss price</span><b className="neg">{c.stop ? inr(c.stop) : '—'} {c.stop && <CopyBtn value={plain(c.stop)} label="Copy stop-loss price" />}</b></div>
           {c.atStop && (
             <div className="calc-row"><span>If stopped <small>(gross {signed(c.atStop.gross)}, charges {inr(c.atStop.charges, 0)})</small></span><b className="neg">{signed(c.atStop.net)}</b></div>
+          )}
+          {c.moveStopAt && !c.targetFirst && (
+            <div className="calc-row"><span>At {inr(c.moveStopAt)}, move stop to <small>({MOVE_STOP_PCT}% in your favour; your entry price)</small></span><b>{inr(c.entry)} <CopyBtn value={plain(c.entry)} label="Copy new stop price" /></b></div>
           )}
           <div className="calc-row"><span>Target price</span><b className="pos">{c.target ? inr(c.target) : 'none · hold to 15:15'} {c.target && <CopyBtn value={plain(c.target)} label="Copy target price" />}</b></div>
           {c.atTarget && (

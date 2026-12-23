@@ -276,7 +276,7 @@ function StrategyGuide() {
             <div className="strategy-step highlight">
               <span className="step-badge green">During the day</span>
               <h4>3. Stop only, no target</h4>
-              <p>Stop-loss 1% above your fill. The tested rule has no profit target: winners are held, not cut early (a 0.5% target lost money in every test).</p>
+              <p>Stop-loss 1% above your fill. Once the price is 0.75% in your favour, move the stop to your entry price: over 4 years this cut full losses from 49% to 30% of trades for almost the same profit. The tested rule has no profit target: winners are held, not cut early (a 0.5% target lost money in every test).</p>
             </div>
             <div className="strategy-step danger">
               <span className="step-badge red">3:15 PM</span>
