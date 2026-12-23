@@ -96,6 +96,35 @@ export async function buildBrief() {
   return withBrowserJob(buildBriefNow);
 }
 
+// ---- keeping the last good news -----------------------------------------------
+// When NSE refuses a news list, the new brief keeps that list from the last
+// brief (up to 4 days old: meetings and ex-dates are published 10 days ahead).
+// newsAsOf says from which day each list is; null = not available at all.
+// Before this, a blocked morning (2026-12-23) replaced good lists with empty
+// ones, and the scans could not see results or ex-dates.
+const NEWS_LISTS = ["meetings", "actions", "announcements"];
+export function newsAsOf(brief, field) {
+  if (!brief) return null;
+  // briefs saved before newsAsOf existed: an empty list may be a failed one
+  return brief.newsAsOf ? brief.newsAsOf[field] || null : brief[field]?.length ? brief.date : null;
+}
+// fresh: { meetings, actions, announcements } mapped lists, null where failed
+export function keepLastGoodNews(fresh, prev, today, lastSession) {
+  const still = {
+    meetings: (m) => m.date >= lastSession,
+    actions: (a) => a.exDate >= today,
+    announcements: (a) => a.date > lastSession || (a.date === lastSession && (a.time || "00:00") >= "15:30"),
+  };
+  const lists = {}, asOf = {};
+  for (const f of NEWS_LISTS) {
+    const from = newsAsOf(prev, f);
+    if (fresh[f]) { lists[f] = fresh[f]; asOf[f] = today; }
+    else if (from && from >= addDays(today, -4)) { lists[f] = prev[f].filter(still[f]); asOf[f] = from; }
+    else { lists[f] = []; asOf[f] = null; }
+  }
+  return { ...lists, newsAsOf: asOf };
+}
+
 async function buildBriefNow() {
   const today = istToday();
   const lastSession = prevWeekday(today);
@@ -142,9 +171,11 @@ async function buildBriefNow() {
       buyCr: Number(r.buyValue), sellCr: Number(r.sellValue), netCr: Number(r.netValue),
     })),
     ban: ban || { forDate: null, symbols: [] },
-    meetings: mapMeetings(meetings),
-    actions: mapActions(actions, today),
-    announcements: mapAnnouncements(announcements, lastSession),
+    ...keepLastGoodNews({
+      meetings: meetings && mapMeetings(meetings),
+      actions: actions && mapActions(actions, today),
+      announcements: announcements && mapAnnouncements(announcements, lastSession),
+    }, await getBrief().catch(() => null), today, lastSession),
     deals: [
       ...(deals?.BULK_DEALS_DATA || []).map((d) => ({ type: "Bulk", ...d })),
       ...(deals?.BLOCK_DEALS_DATA || []).map((d) => ({ type: "Block", ...d })),
@@ -192,12 +223,12 @@ export async function scanNews({ live = true } = {}) {
   const ban = live ? await safe("ban list", () => banList(), errors) : null;
 
   const choose = (fresh, map, field) =>
-    fresh != null ? { v: map(fresh), live: true } : fallback ? { v: fallback[field] || [], live: false } : null;
+    fresh != null ? { v: map(fresh), live: true } : newsAsOf(fallback, field) >= addDays(today, -4) ? { v: fallback[field], live: false, from: newsAsOf(fallback, field) } : null;
   const m = choose(meetings, mapMeetings, "meetings");
   const a = choose(actions, (x) => mapActions(x, today), "actions");
   const n = choose(announcements, (x) => mapAnnouncements(x, lastSession), "announcements");
   const parts = [m, a, n];
-  const source = parts.every((x) => x?.live) ? "live" : parts.some((x) => x?.live) ? "partial" : fallback ? "saved" : "none";
+  const source = parts.every((x) => x?.live) ? "live" : parts.some((x) => x?.live) ? "partial" : m ? "saved" : "none";
 
   return {
     date: today,
@@ -209,7 +240,7 @@ export async function scanNews({ live = true } = {}) {
     announcements: n ? n.v : [],
     ban: ban || (fallback?.ban?.forDate === today ? fallback.ban : { forDate: null, symbols: [] }),
     deals: fallback?.date === today ? fallback.deals || [] : [],
-    check: { at: new Date().toISOString(), source, savedBrief: fallback ? fallback.date : null, errors },
+    check: { at: new Date().toISOString(), source, savedBrief: m?.from || a?.from || null, errors },
   };
 }
 

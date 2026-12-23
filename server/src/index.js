@@ -197,7 +197,7 @@ async function runScanNow(forcedTime) {
       gainers = { FOSec: { data: [] } };
       features = u.features;
       source = "upstox";
-      sourceNote = `${u.loaded}/${u.total} F&O stocks in ${Math.round(u.ms / 1000)}s; NSE: ${String(nseError).slice(0, 80)}`;
+      sourceNote = `${u.loaded}/${u.total} F&O stocks in ${Math.round(u.ms / 1000)}s${u.stale.length ? `; last minute missing for ${u.stale.join(", ")}` : ""}; NSE: ${String(nseError).slice(0, 80)}`;
     }
 
     // Only the F&O lists are used; storing just those keeps each day small
@@ -332,7 +332,8 @@ async function runLikely(time = "09:30") {
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;
-  return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}` : `no likely pick: ${recs.note || "-"}`;
+  const behind = u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "";
+  return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}${behind}` : `no likely pick: ${recs.note || "-"}`;
 }
 cron.schedule("28 9 * * 1-5", async () => {
   if (scanning || (await closedToday())) return;

@@ -7,34 +7,18 @@
 // Previous closes are fetched once a day (prefetchPrevCloses) and saved.
 
 import { getDoc, setDoc } from "./db.js";
-import { fetch5mForDate, fetch1mForDate, getIsinMap, timedFetch } from "./nse.js";
+import { getIsinMap, timedFetch } from "./nse.js";
+import { pool, freshBars, toFiveMinute } from "./candles.js";
 import { stockFeatures } from "./recommendations.js";
 
 const istDate = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Run fn over items, `limit` at a time; a failed item gives null.
-async function pool(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      // Upstox limits requests per time window (429): back off 2, 4, 8, 15 s
-      const waits = [2000, 4000, 8000, 15000];
-      for (let attempt = 0; attempt <= waits.length; attempt++) {
-        try { out[i] = await fn(items[i]); break; } catch (e) {
-          out[i] = null;
-          if (attempt === waits.length || !/429|timed out|aborted|fetch failed/i.test(e.message)) break;
-          await sleep(waits[attempt]);
-        }
-      }
-    }
-  }));
-  return out;
-}
+const hhmm = (t) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+// Only stocks down about 2% or more can be in the 3-9.5% band a minute later:
+// just those are asked again when their last minute is missing.
+const nearBand = (prev) => (s, bars) => { const p = ((bars.at(-1).c - prev[s]) / prev[s]) * 100; return p <= -2 && p >= -12; };
 
 // F&O stock list (NSE fo_mktlots.csv), refreshed daily, last copy kept.
 export async function fnoUniverse() {
@@ -84,44 +68,27 @@ export async function prefetchPrevCloses(date = istDate()) {
 //     loaded, total, ms }
 export async function upstoxLosers(date, time) {
   const t0 = Date.now();
-  const scan = toMin(time);
   const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date)]);
-  const live = date === istDate();
-  const loadOne = async (s) => {
-    let bars = [];
-    for (let i = 0; i < 3; i++) {
-      bars = (await fetch5mForDate(s, date)).filter((b) => b.t + 5 <= scan);
-      // the candle ending at the scan time is published a few seconds late
-      if (!live || bars.at(-1)?.t >= scan - 5) break;
-      await sleep(4000);
-    }
-    if (!bars.length) return null;
-    const ltp = bars.at(-1).c;
+  const { bars: all, stale } = await freshBars(symbols.filter((s) => prev[s]), date, toMin(time), { matters: nearBand(prev) });
+  const rows = [...all].map(([s, one]) => {
+    const bars = toFiveMinute(one);
+    const ltp = one.at(-1).c;
     let pv = 0, vol = 0;
     for (const b of bars) { pv += ((b.h + b.l + b.c) / 3) * b.v; vol += b.v; }
     const vwap = vol ? pv / vol : ltp;
-    const pChange = ((ltp - prev[s]) / prev[s]) * 100;
     const f = stockFeatures({
-      symbol: s, ltp, pChange, vwap, totalTradedQty: vol,
+      symbol: s, ltp, pChange: ((ltp - prev[s]) / prev[s]) * 100, vwap, totalTradedQty: vol,
       candles5m: bars.map((b) => ({ open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })),
     });
-    const last2 = bars.slice(-2);
-    f.recent10mCr = last2.reduce((a, b) => a + b.v * b.c, 0) / 1e7;
-    f.lastCandle = `${String(Math.floor(bars.at(-1).t / 60)).padStart(2, "0")}:${String(bars.at(-1).t % 60).padStart(2, "0")}`;
+    f.recent10mCr = one.slice(-10).reduce((a, b) => a + b.v * b.c, 0) / 1e7;
+    f.priceFrom = `1m candles to ${hhmm(one.at(-1).t + 1)}`;
     return f;
-  };
-  const rows = await pool(symbols.filter((s) => prev[s]), 8, loadOne);
-  // second pass for stocks that failed (rate limit), after a short pause
-  const failed = symbols.filter((s, i) => prev[s] && !rows.find((r) => r?.symbol === s));
-  if (failed.length && failed.length < symbols.length) {
-    await sleep(3000);
-    rows.push(...(await pool(failed, 4, loadOne)));
-  }
+  });
   const feats = rows.filter(Boolean);
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: Math.round((f.turnoverCr * 1e7) / (f.vwap || f.ltp)) }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, total: symbols.length, ms: Date.now() - t0 };
+  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, total: symbols.length, stale, ms: Date.now() - t0 };
 }
 
 // Features from 1-MINUTE candles up to `uptoMin` (minutes since midnight IST)
@@ -131,16 +98,8 @@ export async function upstoxLosers(date, time) {
 // ending at uptoMin to be published. Returns { losers, features, loaded }.
 export async function oneMinuteLosers(symbols, date, uptoMin) {
   const prev = await prefetchPrevCloses(date);
-  const live = date === istDate();
-  const rows = await pool(symbols.filter((s) => prev[s]), 8, async (s) => {
-    let bars = [];
-    for (let i = 0; i < 3; i++) {
-      bars = (await fetch1mForDate(s, date)).filter((b) => b.t + 1 <= uptoMin);
-      // wait for the minute ending at uptoMin only during market hours
-      if (!live || uptoMin > 15 * 60 + 30 || bars.at(-1)?.t >= uptoMin - 1) break;
-      await sleep(3000);
-    }
-    if (!bars.length) return null;
+  const { bars: all, stale } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: nearBand(prev), maxWaitMs: 14000, pauseMs: 4000 }); // keep the preview before the 09:29 entry
+  const rows = [...all].map(([s, bars]) => {
     const ltp = bars.at(-1).c;
     let pv = 0, vol = 0;
     for (const b of bars) { pv += ((b.h + b.l + b.c) / 3) * b.v; vol += b.v; }
@@ -155,5 +114,5 @@ export async function oneMinuteLosers(symbols, date, uptoMin) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: 0 }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length };
+  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, stale };
 }
