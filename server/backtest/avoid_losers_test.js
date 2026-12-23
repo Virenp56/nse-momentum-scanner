@@ -59,8 +59,9 @@ for (let y = YEAR; y <= YEAR; y++) {
   const { data, nifty, usable, tradingDays } = await loadData(len, { endDate, withDelivery: false });
   const allDaily = [...nifty.daily.keys()].sort();
   const months = [...new Set(tradingDays.flatMap((d) => [addDays(d, -7).slice(0, 7), d.slice(0, 7)]))];
-  const meet = (await Promise.all(months.map(boardMeetingsIn))).flat();
-  const acts = (await Promise.all(months.map(corporateActionsIn))).flat();
+  const NEWS = process.env.NEWS !== "off"; // off: the picks as they are when NSE and BSE are blocked
+  const meet = NEWS ? (await Promise.all(months.map(boardMeetingsIn))).flat() : [];
+  const acts = NEWS ? (await Promise.all(months.map(corporateActionsIn))).flat() : [];
   const mm = new Map(); // `${s}|${ym}` -> month data
   for (const ym of [...new Set(tradingDays.map((d) => d.slice(0, 7)))]) for (const s of usable) mm.set(`${s}|${ym}`, await morningMonth(s, ym));
   for (const date of tradingDays) {
