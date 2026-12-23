@@ -21,8 +21,21 @@ export async function refreshHolidays() {
   const h = await withBrowserJob(() => fetchNseJson("https://www.nseindia.com/api/holiday-master?type=trading"));
   const list = (h?.CM || []).map((x) => ({ date: toIso(x.tradingDate), name: x.description })).filter((x) => x.date);
   if (!list.length) throw new Error("NSE holiday list empty");
+  return saveHolidays(list);
+}
+export async function saveHolidays(list) {
   await setDoc("holidays", { day: istDate(), list });
+  cache = { day: null, result: null }; // look again with the new list
   return list;
+}
+
+// Last trading day before `isoDate`: skips weekends and the known holidays,
+// so results from the session before a holiday still count the day after it.
+export async function previousSession(isoDate) {
+  const off = new Set(((await getDoc("holidays").catch(() => null))?.list || []).map((x) => x.date));
+  const d = new Date(isoDate + "T00:00:00Z");
+  do d.setUTCDate(d.getUTCDate() - 1); while ([0, 6].includes(d.getUTCDay()) || off.has(d.toISOString().slice(0, 10)));
+  return d.toISOString().slice(0, 10);
 }
 
 export async function holidayToday() {

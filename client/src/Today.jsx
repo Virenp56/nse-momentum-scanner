@@ -251,7 +251,7 @@ function TradePlan({ pick }) {
         <ul className="why-list">
           {(pick.reasons || []).map((r) => <li key={r}>{r}</li>)}
           <li>Entry: tested on 1-minute prices over 4 years. Selling 2–3 minutes after the pick only when the price is still at or below the pick price made +25% (1% stop, 475 trades); a limit at the pick price placed 1–2 minutes late lost money.</li>
-          {nc && <li>News checked at {istClock(nc.at)} ({nc.source === 'live' ? 'live from NSE' : nc.source === 'partial' ? 'partly live, rest from the saved brief' : nc.source === 'saved' ? `from the saved brief of ${nc.savedBrief}` : 'unavailable'}).</li>}
+          {nc && <li>News checked at {istClock(nc.at)} ({nc.source === 'live' ? 'live from NSE' : nc.source === 'partial' ? 'partly live, rest from the saved brief' : nc.source === 'saved' ? (/^PC/.test(nc.from || '') ? `collected by your PC on ${nc.savedBrief}` : `from the saved brief of ${nc.savedBrief}`) : 'unavailable'}).</li>}
         </ul>
       )}
     </section>

@@ -9,6 +9,7 @@
 import { fetchNseJson, fetchAllIndices, withBrowserJob, timedFetch } from "./nse.js";
 import { getDoc, setDoc } from "./db.js";
 import { bseNews } from "./bseNews.js";
+import { previousSession } from "./holidays.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 const MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
@@ -25,12 +26,6 @@ function nseDate(s) {
   if (!m || MON[m[2]] === undefined) return null;
   const iso = `${m[3]}-${String(MON[m[2]] + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   return { date: iso, time: m[4] || null };
-}
-// Previous weekday before `isoDate` (exchange holidays not modelled)
-function prevWeekday(isoDate) {
-  let d = addDays(isoDate, -1);
-  while ([0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay())) d = addDays(d, -1);
-  return d;
 }
 
 // ---- sources --------------------------------------------------------------------
@@ -92,6 +87,23 @@ const mapAnnouncements = (raw, lastSession) => (Array.isArray(raw) ? raw : []).m
   };
 }).filter((a) => a.symbol && a.date && (a.date > lastSession || (a.date === lastSession && (a.time || "00:00") >= "15:30")));
 
+// The event lists alone, mapped; null where a source failed. Used on the PC
+// (pcNews.js); must run inside withBrowserJob.
+export async function fetchEventLists(today, lastSession, errors) {
+  const meetings = await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors);
+  const actions = await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors);
+  const announcements = await safe("announcements", () => fetchNseJson(announcementsUrl(lastSession, today)), errors);
+  const ban = await safe("ban list", () => banList(), errors);
+  // an answer that is not a list is a failure, not "no events"
+  const ok = (name, raw, map) => { if (Array.isArray(raw)) return map(raw); if (raw != null) errors.push(`${name}: unexpected answer`); return null; };
+  return {
+    meetings: ok("board meetings", meetings, mapMeetings),
+    actions: ok("corporate actions", actions, (x) => mapActions(x, today)),
+    announcements: ok("announcements", announcements, (x) => mapAnnouncements(x, lastSession)),
+    ban,
+  };
+}
+
 // ---- build ----------------------------------------------------------------------
 export async function buildBrief() {
   return withBrowserJob(buildBriefNow);
@@ -128,7 +140,7 @@ export function keepLastGoodNews(fresh, prev, today, lastSession) {
 
 async function buildBriefNow() {
   const today = istToday();
-  const lastSession = prevWeekday(today);
+  const lastSession = await previousSession(today);
   const errors = [];
   // Once NSE refuses the session, the other NSE lists would each spend ~30 s
   // on the same refusal (a 203 s brief on 2026-12-23): skip them instead.
@@ -151,6 +163,8 @@ async function buildBriefNow() {
   const deals = await nse("bulk/block deals", () => fetchNseJson("https://www.nseindia.com/api/snapshot-capital-market-largedeal"));
   // Results and ex-dates also exist at BSE: used when NSE's lists failed
   const backup = meetings && actions ? null : await safe("BSE backup news", () => bseNews(today, lastSession), errors);
+
+  const prev = await getBrief().catch(() => null); // may hold today's news from the PC
 
   const idx = (name) => {
     const i = (indices || []).find((x) => (x.index || "").trim() === name);
@@ -179,12 +193,12 @@ async function buildBriefNow() {
       category: r.category, date: nseDate(r.date)?.date || r.date,
       buyCr: Number(r.buyValue), sellCr: Number(r.sellValue), netCr: Number(r.netValue),
     })),
-    ban: ban || { forDate: null, symbols: [] },
+    ban: ban || (prev?.ban?.forDate >= today ? prev.ban : { forDate: null, symbols: [] }),
     ...keepLastGoodNews({
       meetings: meetings ? mapMeetings(meetings) : backup?.meetings || null,
       actions: actions ? mapActions(actions, today) : backup?.actions || null,
       announcements: announcements && mapAnnouncements(announcements, lastSession),
-    }, await getBrief().catch(() => null), today, lastSession),
+    }, prev, today, lastSession),
     deals: [
       ...(deals?.BULK_DEALS_DATA || []).map((d) => ({ type: "Bulk", ...d })),
       ...(deals?.BLOCK_DEALS_DATA || []).map((d) => ({ type: "Block", ...d })),
@@ -193,7 +207,8 @@ async function buildBriefNow() {
       qty: Number(d.qty), price: Number(d.watp), valueCr: Math.round((Number(d.qty) * Number(d.watp)) / 1e5) / 100,
       date: nseDate(d.date)?.date || d.date,
     })),
-    newsSource: meetings && actions ? "NSE" : backup ? "BSE" : null,
+    newsSource: meetings && actions ? "NSE" : backup ? "BSE" : prev?.newsSource || null,
+    pcNewsAt: prev?.pcNewsAt || null,
     errors,
   };
 
@@ -222,7 +237,7 @@ export async function getTodaysBrief() {
 // Must run inside withBrowserJob (the scan already does).
 export async function scanNews({ live = true } = {}) {
   const today = istToday();
-  const lastSession = prevWeekday(today);
+  const lastSession = await previousSession(today);
   const errors = live ? [] : ["NSE blocked: news from the saved brief"];
   let saved = await getBrief().catch(() => null);
   if (!live && (newsAsOf(saved, "meetings") !== today || newsAsOf(saved, "actions") !== today)) {

@@ -19,6 +19,7 @@ import { MONTHLY } from "./strategyConfig.js";
 import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
 import { logJob, getJobs, logServerStart, serverStartedAt, logNote } from "./jobs.js";
 import { marketStatus, refreshHolidays } from "./holidays.js";
+import { importNews } from "./pcNews.js";
 
 // Exchange holidays: every morning job asks this first. Returns the reason
 // when the market is closed today (and notes it on the day once), else null.
@@ -47,6 +48,11 @@ import { evaluateOutcomes, liveRecord } from "./outcomes.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN?.split(",") || "*" }));
+app.use("/api/news/import", (req, res, next) => { // key first, so only the PC may send a large body
+  if (!CRON_SECRET) return res.status(503).json({ error: "CRON_SECRET is not set on the server" });
+  if (!sameSecret(req.get("x-cron-key") || "", CRON_SECRET)) return res.status(401).json({ error: "unauthorized" });
+  next();
+}, express.json({ limit: "4mb" }));
 app.use(express.json());
 
 import {
@@ -608,6 +614,15 @@ const sameSecret = (a, b) => {
   const x = Buffer.from(String(a)), y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
+
+// News collected on the user's PC (scripts/send-news.js); key checked above.
+app.post("/api/news/import", async (req, res) => {
+  try {
+    res.json({ ok: true, saved: await logJob("news", "PC", () => importNews(req.body)) });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
 
 app.all("/api/cron/:job", (req, res) => {
   if (!CRON_SECRET) return res.status(503).json({ error: "CRON_SECRET is not set on the server" });
