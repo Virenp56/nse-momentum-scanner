@@ -66,6 +66,26 @@ const DEFAULT_SL_PCT = 1;
 // 15:15; backtest/stop_size_test.js: 1% stop + 0.5% target = -58.6% at 09:30)
 const DEFAULT_TARGET_PCT = 0.5;
 
+// Why there is no trade: the chosen stock has too little money traded
+function LowTraded({ low }) {
+  return (
+    <p className="muted likely-text">
+      The biggest loser, <b>{low.symbol}</b> ({pct(low.changePct)}), had only <b>₹{low.crore} Cr</b> traded; the minimum is ₹{low.min} Cr.
+      Picks below it lost money in both halves of the 4-year test, so <b>skip today</b>.
+    </p>
+  );
+}
+
+// The 09:30 scan did not confirm the 09:28 likely pick: the tested routine
+// buys it back at about 09:31 and does not take another stock.
+function NotConfirmed({ sold, now }) {
+  return (
+    <div className="alert">
+      <b>{sold} is not confirmed.</b> {now ? `The 9:30 pick is ${now}.` : 'The 9:30 scan gave no pick.'} If you sold {sold}, <b>buy it back now</b> (by about 9:31){now ? ` and do not take ${now}` : ''}. If you did not sell it, there is no trade today.
+    </div>
+  );
+}
+
 // 09:28 preview of the 09:30 pick: the same rules on the prices so far.
 // Lets the user open the order screen early; the 09:30 card decides.
 function LikelyPick({ likely, slot }) {
@@ -85,7 +105,7 @@ function LikelyPick({ likely, slot }) {
               {first.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
             </>
           ) : (
-            <h2 className="trade-symbol">No stock yet</h2>
+            <h2 className="trade-symbol">{likely.lowTraded ? 'No trade today' : 'No stock yet'}</h2>
           )}
         </div>
         <div className="trade-time">
@@ -115,7 +135,7 @@ function LikelyPick({ likely, slot }) {
           <p className="muted likely-text">Tested over 4 years on 1-minute prices: selling the likely pick at 9:28–9:30 and buying back at 9:31 if it changes made +58% to +89% (1% stop, hold), vs +42% waiting for the 9:30 card. Earlier than 9:28 was worse.</p>
         </>
       ) : (
-        <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one; then sell at market by about 9:31.</p>
+        likely.lowTraded ? <LowTraded low={likely.lowTraded} /> : <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one; then sell at market by about 9:31.</p>
       )}
     </section>
   );
@@ -342,19 +362,27 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
         const slotPicks = picks.filter((p) => p.pickTime === t);
         if (!slotPicks.length && !scan && day?.likely?.for === t) return <LikelyPick key={`likely-${t}`} likely={day.likely} slot={t} />;
         const info = SLOT_INFO[t] || { title: `${t} pick`, sub: '' };
-        if (slotPicks.length) return slotPicks.map((p) => <TradePlan key={`${t}-${p.symbol}`} pick={p} />);
+        // 09:28 likely pick that this scan did not confirm
+        const sold = scan && day?.likely?.for === t && day.likely.at < t ? day.likely.candidates?.[0]?.symbol : null;
+        if (slotPicks.length) return (
+          <div key={t}>
+            {sold && sold !== slotPicks[0].symbol && <NotConfirmed sold={sold} now={slotPicks[0].symbol} />}
+            {slotPicks.map((p) => <TradePlan key={`${t}-${p.symbol}`} pick={p} />)}
+          </div>
+        );
         return (
           <section className="card slot-card" key={t}>
             <div className="section-heading">
               <div><h2>{info.title} · {fmtSlot(t)}</h2><span>{info.sub}</span></div>
             </div>
+            {sold && <NotConfirmed sold={sold} />}
             {!scan && day?.failed?.[t] ? (
               <div className="alert">
                 The {fmtSlot(t)} scan failed after {day.failed[t].attempts} tries: {/403|Warmup/i.test(day.failed[t].error) ? 'NSE blocked the request (bot protection).' : day.failed[t].error}
                 {' '}No pick for this slot today. A manual scan now uses current prices, so it is not the tested {fmtSlot(t)} entry.
               </div>
             ) : (
-              <Empty text={scan ? scan.recommendations?.note || 'No stock qualified today.' : `Appears here at ${fmtSlot(t)} on trading days.`} />
+              scan?.recommendations?.lowTraded ? <LowTraded low={scan.recommendations.lowTraded} /> : <Empty text={scan ? scan.recommendations?.note || 'No stock qualified today.' : `Appears here at ${fmtSlot(t)} on trading days.`} />
             )}
           </section>
         );

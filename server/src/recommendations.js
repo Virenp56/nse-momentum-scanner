@@ -259,7 +259,9 @@ async function liveFeatures(cand, one) {
 // not given, the saved morning brief is used.
 // features: Map symbol -> features already computed (Upstox backup scan);
 // then no NSE quote / index calls are made.
-export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news, features = null, scanTime = null } = {}) {
+// noTrade: set when the 09:28 preview already ruled today out (its
+// lowTraded): the tested rule decides at 09:28, so 09:30 gives no pick either.
+export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY, news, features = null, scanTime = null, noTrade = null } = {}) {
   try {
     let niftyPChange = null;
     if (!features) {
@@ -321,6 +323,16 @@ export async function buildRecommendations(scan, { exclude = [], cfg = STRATEGY,
             ? `No results-driven F&O ${side > 0 ? "gainer" : "loser"} qualified (this slot only trades stocks with results today or last session)`
             : "Morning brief unavailable: this results-only slot cannot pick"
           : `${niftyText}: no ${side > 0 ? "gainer" : "loser"} passed the rules`,
+      };
+    }
+
+    // Too little money traded in the chosen stock: no trade today
+    const low = noTrade || (f.turnoverCr < (cfg.minPickTurnoverCr || 0)
+      ? { symbol: f.symbol, changePct: Number(f.pChange.toFixed(2)), crore: Number(f.turnoverCr.toFixed(1)), min: cfg.minPickTurnoverCr } : null);
+    if (low) {
+      return {
+        topPicks: [], niftyPChange, lowTraded: low,
+        note: `No trade today: ${low.symbol} (${low.changePct}%) had only ₹${low.crore} Cr traded, under the ₹${low.min} Cr minimum`,
       };
     }
 

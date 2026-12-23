@@ -224,7 +224,11 @@ async function runScanNow(forcedTime) {
     // same fields as before; only the warning flags get fresher.
     const news = await scanNews({ live: source === "nse" }).catch((e) => { console.error("News check failed:", e.message); return null; });
     scanEntry.newsCheck = news?.check || { at: new Date().toISOString(), source: "none", errors: ["news check failed"] };
-    const recs = await buildRecommendations(source === "upstox" ? { ...scanEntry, losers } : scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news, features, scanTime: time });
+    // the 09:28 preview decides about the traded-value minimum (as tested),
+    // unless it ran on incomplete prices or at another time
+    const lk = day.likely;
+    const noTrade = lk?.for === time && lk.at >= "09:27" && lk.at < time && lk.coverage?.loaded >= lk.coverage?.total * 0.8 ? lk.lowTraded || null : null;
+    const recs = await buildRecommendations(source === "upstox" ? { ...scanEntry, losers } : scanEntry, { exclude, cfg: SLOT_STRATEGIES[time] || STRATEGY, news, features, scanTime: time, noTrade });
     if (PICK_TIMES.includes(time)) {
       // A slot scan can run late (retries, catch-up after a restart): the
       // 10-minute entry window starts when the pick is actually made.
@@ -328,7 +332,7 @@ async function runLikely(time = "09:30") {
   const day = await getToday();
   // if many stocks failed to load (Upstox throttling), say so on the card
   const coverage = { loaded: u.loaded, total: symbols.length };
-  day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage };
+  day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage, lowTraded: recs.lowTraded || null };
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;

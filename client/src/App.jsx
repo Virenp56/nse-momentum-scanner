@@ -266,7 +266,7 @@ function StrategyGuide() {
             <div className="strategy-step highlight">
               <span className="step-badge green">9:10 → 9:30 AM</span>
               <h4>1. News, then the opening loser</h4>
-              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (≥ ₹5 Cr traded), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. The pick appears at about 9:30:15.</p>
+              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (no trade that day if it has under ₹50 Cr traded by 9:28), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. The pick appears at about 9:30:15.</p>
             </div>
             <div className="strategy-step highlight">
               <span className="step-badge green">9:32 → 9:33 AM</span>

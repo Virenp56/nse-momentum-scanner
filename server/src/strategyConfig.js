@@ -25,6 +25,13 @@ export const STRATEGY = {
   requireVwapSide: false, // require price on the trade side of VWAP
   requireEmaTrend: false, // require 5m EMA9/EMA20 aligned with the trade
   minTurnoverCr: 5, // Rs crore traded so far today (liquidity floor)
+  // No trade today when the chosen stock has less than this traded so far
+  // (Rs crore). It does NOT move on to the next stock: only skipping the day
+  // was tested. backtest/avoid_losers_test.js (09:29 routine, 1% stop, hold,
+  // 4 years): picks under 50 Cr by 09:28 lost -19.2% / -12.1% in the two
+  // halves (359 trades); the other 460 made +33.4% / +88.1%. Every limit from
+  // 10 to 50 Cr was negative in both halves.
+  minPickTurnoverCr: 50,
   maxCandidates: 8, // how many ranked losers to check per scan
   // News factors (backtest/news_test.js, 4 years): prefer losers whose
   // results / board meeting was today or last session, and skip stocks with
@@ -60,6 +67,7 @@ export const STRATEGY = {
 // stock lost (-8.3%, -30.4% in the recent half), so 09:30 stays at one.
 export const STRATEGY_1300 = {
   ...STRATEGY,
+  minPickTurnoverCr: 0, // only tested for 09:30
   requireVwapSide: true,
   slPct: 1.5,
   news: { preferResults: true, skipExDateToday: true, resultsOnly: true },
