@@ -5,6 +5,8 @@
 // the 09:30 pick differs, stop 1%) with what was visible at 09:28.
 // Uses the cache of likely_1m_test.js. Step 2: avoid_losers_eval.js.
 //
+// LATE=1: instead sell the 09:30 pick at 09:31 (the 09:29 sale was missed, or
+// 09:28 had no pick; `likely` tells which) and keep it.
 // Usage: YEAR=0..3 OUT=file.json node --max-old-space-size=3000 backtest/avoid_losers_test.js
 import fs from "fs";
 import { loadData, toMin, COST_PCT, upstoxJson, cached, isinMap } from "./lib.js";
@@ -53,6 +55,7 @@ const chunks = DAYS ? [{ len: DAYS, endDate: todayIso }] : [0, 1, 2, 3].map((y) 
   if (y < 3) end.setUTCDate(end.getUTCDate() - 1);
   return { len: y < 3 ? 364 : 365, endDate: ymd(end) };
 });
+const LATE = process.env.LATE === "1";
 const YEAR = Number(process.env.YEAR || 0);
 for (let y = YEAR; y <= YEAR; y++) {
   const { len, endDate } = chunks[y];
@@ -94,18 +97,19 @@ for (let y = YEAR; y <= YEAR; y++) {
       return top?.s || null;
     };
     const fin = rank(toMin("09:30"), false);
-    const s = rank(toMin("09:28"), true);
+    const likely = rank(toMin("09:28"), true), s = LATE ? fin : likely;
     if (!s) continue;
     const m = (mm.get(`${s}|${date.slice(0, 7)}`)?.[date] || []).filter((x) => x[0] < toMin("09:28"));
+    if (!m.length) continue;
     const prev = data.get(s).daily.get(pd), px = m.at(-1)[4], open = m[0][1];
     const nb = (nifty.bars.get(date) || []).filter((x) => x.t + 5 <= toMin("09:25")), np = nifty.daily.get(pd);
     const at = (t) => m.findLast((x) => x[0] < t)?.[4] ?? open;
     const vol = m.reduce((x, y) => x + y[5], 0);
-    days.push({ date, s, fin, f: {
+    days.push({ date, s, fin, ...(LATE ? { likely } : {}), f: {
       move: (px / prev - 1) * 100, gap: (open / prev - 1) * 100, sinceOpen: (px / open - 1) * 100,
       offLow: (px / Math.min(...m.map((x) => x[3])) - 1) * 100, last5: (px / at(toMin("09:23")) - 1) * 100, last2: (px / at(toMin("09:26")) - 1) * 100,
       vwap: (px / (m.reduce((x, y) => x + ((y[2] + y[3] + y[4]) / 3) * y[5], 0) / vol) - 1) * 100,
-      crore: (vol * px) / 1e7, inBand: info.inBand, results: info.results,
+      crore: (vol * px) / 1e7, inBand: info?.inBand, results: info?.results,
       nifty: nb.length && np ? (nb.at(-1).c / np - 1) * 100 : null, niftyOpen: nb.length ? (nb.at(-1).c / nb[0].o - 1) * 100 : null } });
   }
   process.stdout.write(`year ${y} done\n`);
@@ -123,7 +127,7 @@ function trade(b, i0, e, sl, tgt, bailAt) {
 }
 const out = [];
 for (const d of days) {
-  const b = await fullDay(d.s, d.date), i0 = b.findIndex((x) => x.t >= toMin("09:29"));
+  const b = await fullDay(d.s, d.date), i0 = b.findIndex((x) => x.t >= toMin(LATE ? "09:31" : "09:29"));
   if (i0 < 0) continue;
   const bail = d.fin === d.s ? null : toMin("09:31"), e = b[i0].o;
   out.push({ ...d, entry: e, hold: trade(b, i0, e, 1, 0, bail), quick: trade(b, i0, e, 1, 0.5, bail) });

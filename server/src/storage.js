@@ -45,6 +45,7 @@ export async function getHistory(limit = 30) {
   const days = await Promise.all(keys.map((k) => getDoc(k)));
   return days.filter(Boolean).map((d) => ({
     date: d.date,
+    routine: d.routine || null, // the day's trade replayed (outcomes.js)
     scans: (d.scans || []).map((s) => ({
       time: s.time,
       timestamp: s.timestamp,

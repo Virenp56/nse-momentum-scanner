@@ -1,154 +1,124 @@
 // src/outcomes.js
-// Live track record: after the close, replays each slot pick on that day's
-// 5-minute candles with exactly the card's instructions, the same way the
-// backtest does:
-//   - limit order at the pick price, valid entryValidMins after the pick
-//     (short: fills if a bar trades at or above it; long: at or below)
-//   - stop-loss at the card's stop (a bar touching it = stopped at the stop)
-//   - otherwise exit at the close of the last bar before the square-off
+// Live track record: after the close, replays each day on 1-minute candles
+// with exactly the instructions the app gave that morning (the 09:29 routine,
+// backtest/avoid_losers_test.js):
+//   - sell the 09:28 pick at market at 09:29 (that minute's open)
+//   - the 09:30 scan has another stock or none: buy back at 09:31 (or one
+//     minute after the scan finished, if it was late)
+//   - otherwise stop 1% above the fill, exit 15:15
 //   - costs ~0.1% per trade (COST_PCT), the backtest's assumption
-// The result is saved on the pick (pick.outcome) so History can compare the
-// live record with the backtest.
+// Saved on the day as day.routine; also with a 0.5% target (quickNetPct),
+// which is how the user usually closes. Days before the 09:28 pick existed
+// (18 Dec 2026) keep the old per-pick result (pick.outcome) in History but do
+// not count in the record: their entry rule was different.
 
-import { fetch5mForDate, fetch1mForDate } from "./nse.js";
+import { fetch1mForDate } from "./nse.js";
 import { getDoc, setDoc, listKeys } from "./db.js";
-import { PICK_TIMES } from "./strategyConfig.js";
+import { STRATEGY } from "./strategyConfig.js";
 
 export const COST_PCT = 0.1;
-// Backtest averages per trade (Dec 2022 - Nov 2026), for comparison
-export const BACKTEST = {
-  // 09:30, entry rule "market at +3 min if still at/below the pick price",
-  // stop 1%, exit 15:15 (backtest/entry_232_test.js): 24.9% over 475 trades
-  "09:30": { avgNetPct: 0.052, pf: null, fillRate: 0.57 },
-};
+export const QUICK_TARGET_PCT = 0.5;
+// Backtest averages per trade for the same routine (Dec 2022 - Dec 2026, 460
+// trades, Rs 50 Cr minimum): +121.5% held, -3.4% with the 0.5% target
+export const BACKTEST = { trades: 460, avgNetPct: 0.264, quickAvgNetPct: -0.007, winPct: 40, quickWinPct: 68 };
 
+const SLOT = "09:30";
 const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 const hhmm = (t) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 const istNow = () => new Date(Date.now() + 19800000);
 const istToday = () => istNow().toISOString().slice(0, 10);
 const istMinutes = () => { const d = istNow(); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const istMinuteOf = (iso) => { const d = new Date(new Date(iso).getTime() + 19800000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const round2 = (v) => Math.round(v * 100) / 100;
 
-// bars: [{ t (minutes since midnight IST), o, h, l, c }] for the pick's day.
-// Returns null when the candles do not yet cover the trade (still running).
-export function replayPick(bars, pick) {
-  const side = pick.side === "sell" ? -1 : 1;
-  const start = toMin(pick.pickTime);
-  const sq = toMin(pick.trade?.squareOff || "15:15");
-  const validEnd = start + (pick.trade?.entryValidMins ?? 10);
-  const limit = Number(pick.trade?.entryLimit ?? pick.entry);
-  const stop = Number(pick.trade?.stopLossPrice);
-  if (!(limit > 0) || !(stop > 0)) return { status: "no data", note: "pick has no entry/stop" };
+// What the app told the user that morning:
+//   { symbol, bailAt } bailAt = minute to buy back, null = hold
+//   { none: reason }   no trade
+//   null               no usable 09:28 pick saved (older days, server asleep)
+export function planOf(day) {
+  const lk = day?.likely;
+  if (!lk || lk.for !== SLOT || lk.at < "09:27" || lk.at >= SLOT) return null;
+  if (lk.coverage?.total && lk.coverage.loaded < lk.coverage.total * 0.8) return null; // the app said: wait for 09:30
+  const sold = lk.candidates?.[0]?.symbol;
+  if (!sold) return { none: lk.lowTraded ? `${lk.lowTraded.symbol} had only ₹${lk.lowTraded.crore} Cr traded` : "no stock at 09:28" };
+  const scan = (day.scans || []).find((s) => s.time === SLOT);
+  if (!scan) return null; // the 09:30 scan never ran: no instruction to replay
+  const now = scan.recommendations?.topPicks?.[0]?.symbol || null;
+  return { symbol: sold, now, bailAt: now === sold ? null : Math.max(toMin("09:31"), istMinuteOf(scan.timestamp) + 1) };
+}
 
-  const fut = bars.filter((b) => b.t >= start && b.t < sq);
-  if (!fut.length || fut.at(-1).t + 5 < sq) return null; // day not finished yet
-
-  let fi = -1;
-  for (let i = 0; i < fut.length && fut[i].t < validEnd; i++) {
-    if (side < 0 ? fut[i].h >= limit : fut[i].l <= limit) { fi = i; break; }
-  }
-  if (fi < 0) return { status: "not filled", note: `price did not reach ${limit} by ${hhmm(validEnd)}` };
-
-  let exit = fut.at(-1).c, exitTime = hhmm(sq), status = "closed";
-  for (let i = fi; i < fut.length; i++) {
-    if (side < 0 ? fut[i].h >= stop : fut[i].l <= stop) { exit = stop; exitTime = hhmm(fut[i].t); status = "stopped"; break; }
-  }
-  const pct = (side * (exit - limit) / limit) * 100;
+// bars: 1-minute [{ t, o, h, l, c }]. Same rules as trade() in the backtest.
+// Returns null while the day's candles are incomplete.
+export function replayRoutine(bars, plan, { slPct = STRATEGY.slPct, squareOff = STRATEGY.squareOff } = {}) {
+  const sq = toMin(squareOff), i0 = bars.findIndex((b) => b.t >= toMin("09:29"));
+  if (i0 < 0 || !bars.some((b) => b.t >= sq - 1)) return null;
+  const e = bars[i0].o, stop = e * (1 + slPct / 100);
+  const run = (targetPct) => {
+    const target = targetPct ? e * (1 - targetPct / 100) : -Infinity;
+    let last = e;
+    for (let i = i0; i < bars.length && bars[i].t < sq; i++) {
+      const b = bars[i];
+      if (plan.bailAt != null && b.t >= plan.bailAt) return { status: "bought back", exit: b.o, at: b.t };
+      if (b.h >= stop) return { status: "stopped", exit: stop, at: b.t };
+      if (i > i0 && b.l <= target) return { status: "target", exit: target, at: b.t };
+      last = b.c;
+    }
+    return { status: "closed", exit: last, at: sq };
+  };
+  const net = (x) => round2(((e - x.exit) / e) * 100 - COST_PCT);
+  const hold = run(0), quick = run(QUICK_TARGET_PCT);
   return {
-    status, fillTime: hhmm(fut[fi].t), fillPrice: limit,
-    exitTime, exitPrice: round2(exit),
-    pct: round2(pct), netPct: round2(pct - COST_PCT),
+    symbol: plan.symbol, status: hold.status, fillTime: hhmm(bars[i0].t), fillPrice: e,
+    exitTime: hhmm(hold.at), exitPrice: round2(hold.exit), netPct: net(hold),
+    quickStatus: quick.status, quickExitTime: hhmm(quick.at), quickNetPct: net(quick),
+    ...(plan.bailAt != null ? { changedTo: plan.now } : {}), rule: "sell-0929",
   };
 }
 
-// The current 09:30 entry rule on 1-MINUTE candles: at pick time + checkBy
-// minutes, sell at market (that minute's open) only if the price is at or
-// below the pick price; otherwise the day is skipped. Stop % above the fill,
-// exit 15:15. Returns null while the day is not finished.
-export function replayMarketIfBelow(bars, pick) {
-  const made = toMin(pick.scannedAt || pick.pickTime);
-  const at = made + (pick.trade?.checkByMins ?? 3);
-  const ref = Number(pick.trade?.entryLimit ?? pick.entry);
-  const sl = Number(pick.trade?.stopLossPct ?? 1);
-  const sq = toMin(pick.trade?.squareOff || "15:15");
-  const i0 = bars.findIndex((b) => b.t >= at);
-  if (i0 < 0 || !bars.some((b) => b.t >= sq - 1)) return null;
-  const px = bars[i0].o;
-  if (px > ref) return { status: "skipped", note: `at ${hhmm(at)} the price ${px} was above ${ref} (bounced): rule says skip` };
-  const stop = px * (1 + sl / 100);
-  let exit = null, exitTime = hhmm(sq), status = "closed";
-  for (let i = i0; i < bars.length && bars[i].t < sq; i++) {
-    if (bars[i].h >= stop) { exit = stop; exitTime = hhmm(bars[i].t); status = "stopped"; break; }
-    exit = bars[i].c;
-  }
-  const pct = ((px - exit) / px) * 100;
-  return { status, fillTime: hhmm(at), fillPrice: px, exitTime, exitPrice: round2(exit), pct: round2(pct), netPct: round2(pct - COST_PCT), rule: "market-if-at-or-below" };
-}
-
-const slotPicksOf = (day) =>
-  (day.scans || []).filter((s) => PICK_TIMES.includes(s.time))
-    .flatMap((s) => (s.recommendations?.topPicks || []).map((p) => { p.pickTime ||= s.time; return p; }));
-
-// Evaluates slot picks without an outcome on recent days. A day is evaluated
-// only after the square-off (today after 15:20 IST, earlier days any time).
+// Evaluates recent days without a result. Today only after 15:20 IST.
 export async function evaluateOutcomes({ days = 10, force = false } = {}) {
-  const today = istToday();
-  const keys = await listKeys("day:", days);
-  const done = [];
-  for (const key of keys) {
+  const today = istToday(), done = [];
+  for (const key of await listKeys("day:", days)) {
     const day = await getDoc(key);
-    if (!day?.date) continue;
-    if (day.date === today && istMinutes() < toMin("15:20")) continue;
-    const picks = slotPicksOf(day).filter((p) => force || !p.outcome || p.outcome.status === "error");
-    if (!picks.length) continue;
-    let changed = false;
-    for (const p of picks) {
-      let outcome;
-      try {
-        outcome = p.trade?.entryRule === "market-if-at-or-below"
-          ? replayMarketIfBelow(await fetch1mForDate(p.symbol, day.date), p)
-          : replayPick(await fetch5mForDate(p.symbol, day.date), p);
-        if (!outcome) continue; // candles incomplete: try again later
-      } catch (e) {
-        outcome = { status: "error", note: e.message.slice(0, 120) };
-      }
-      outcome.evaluatedAt = new Date().toISOString();
-      // the same pick is stored in the scan and in the day's dashboard list
-      for (const list of [day.recommendations?.topPicks || [], ...(day.scans || []).map((s) => s.recommendations?.topPicks || [])]) {
-        for (const q of list) if (q.symbol === p.symbol && q.pickTime === p.pickTime) q.outcome = outcome;
-      }
-      changed = true;
-      done.push(`${day.date} ${p.pickTime} ${p.symbol}: ${outcome.status}${outcome.netPct != null ? ` ${outcome.netPct}%` : ""}`);
+    if (!day?.date || (day.date === today && istMinutes() < toMin("15:20"))) continue;
+    if (!force && day.routine && day.routine.status !== "error") continue;
+    const plan = planOf(day);
+    if (!plan) continue;
+    let r;
+    if (plan.none) r = { status: "no trade", note: plan.none, rule: "sell-0929" };
+    else {
+      try { r = replayRoutine(await fetch1mForDate(plan.symbol, day.date), plan); } catch (e) { r = { symbol: plan.symbol, status: "error", note: e.message.slice(0, 120) }; }
+      if (!r) continue; // candles incomplete: try again later
     }
-    if (changed) await setDoc(key, day);
+    // read again just before saving, so a scan saved meanwhile is not lost
+    const fresh = (await getDoc(key)) || day;
+    fresh.routine = { ...r, evaluatedAt: new Date().toISOString() };
+    await setDoc(key, fresh);
+    done.push(`${day.date} ${r.symbol || "-"}: ${r.status}${r.netPct != null ? ` ${r.netPct}% (0.5% target ${r.quickNetPct}%)` : ""}`);
   }
   return done;
 }
 
-// Live record per slot, for the History tab
+const summary = (trades, field) => {
+  const net = trades.map((x) => x[field]);
+  const total = net.reduce((a, b) => a + b, 0);
+  return { totalNetPct: round2(total), avgNetPct: net.length ? Math.round((total / net.length) * 1000) / 1000 : null, wins: net.filter((x) => x > 0).length };
+};
+
+// Live record for the History tab
 export async function liveRecord({ days = 250 } = {}) {
-  const keys = await listKeys("day:", days);
-  const trades = [];
-  for (const key of keys) {
+  const rows = [];
+  for (const key of await listKeys("day:", days)) {
     const day = await getDoc(key);
-    for (const p of day ? slotPicksOf(day) : []) {
-      if (p.outcome) trades.push({ date: day.date, slot: (p.rank || 1) > 1 ? `${p.pickTime} #${p.rank}` : p.pickTime, symbol: p.symbol, newsBasis: p.newsBasis ?? null, ...p.outcome });
-    }
+    if (day?.routine?.rule === "sell-0929") rows.push({ date: day.date, ...day.routine });
   }
-  const slots = {};
-  for (const slot of PICK_TIMES) {
-    const t = trades.filter((x) => x.slot === slot && ["closed", "stopped", "not filled", "skipped"].includes(x.status));
-    const filled = t.filter((x) => x.status === "closed" || x.status === "stopped");
-    const net = filled.map((x) => x.netPct);
-    const gains = net.filter((x) => x > 0).reduce((a, b) => a + b, 0), losses = -net.filter((x) => x < 0).reduce((a, b) => a + b, 0);
-    slots[slot] = {
-      picks: t.length, filled: filled.length, notFilled: t.length - filled.length,
-      wins: net.filter((x) => x > 0).length, stopped: filled.filter((x) => x.status === "stopped").length,
-      totalNetPct: round2(net.reduce((a, b) => a + b, 0)),
-      avgNetPct: filled.length ? Math.round((net.reduce((a, b) => a + b, 0) / filled.length) * 1000) / 1000 : null,
-      pf: losses ? round2(gains / losses) : null,
-      backtest: BACKTEST[slot] || null,
-    };
-  }
-  return { slots, trades, costPct: COST_PCT };
+  const trades = rows.filter((x) => x.netPct != null);
+  return {
+    trades, tradeCount: trades.length, noTradeDays: rows.length - trades.length,
+    since: rows.map((x) => x.date).sort()[0] || null,
+    hold: { ...summary(trades, "netPct"), stopped: trades.filter((x) => x.status === "stopped").length },
+    quick: { ...summary(trades, "quickNetPct"), targetPct: QUICK_TARGET_PCT },
+    boughtBack: trades.filter((x) => x.status === "bought back").length,
+    backtest: BACKTEST, costPct: COST_PCT,
+  };
 }

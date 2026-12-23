@@ -5,7 +5,7 @@ import { Empty, Recommendation } from './components';
 import { Monthly } from './Monthly';
 import { Brief } from './Brief';
 import { Today } from './Today';
-import { LiveRecord, OutcomeLine } from './Outcome';
+import { LiveRecord, OutcomeLine, RoutineResult } from './Outcome';
 
 // Keep in sync with server/src/strategyConfig.js
 // One scan a day: the 09:30 F&O pick (the 13:00 slot was dropped 2026-12-17)
@@ -264,14 +264,14 @@ function StrategyGuide() {
         <div className="strategy-body">
           <div className="strategy-grid">
             <div className="strategy-step highlight">
-              <span className="step-badge green">9:10 → 9:30 AM</span>
+              <span className="step-badge green">9:10 → 9:28 AM</span>
               <h4>1. News, then the opening loser</h4>
-              <p>9:10: the morning brief gathers results dates, ex-dates and announcements. 9:30: <b>SHORT</b> the biggest F&amp;O loser down 3–9.5% (no trade that day if it has under ₹50 Cr traded by 9:28), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. The pick appears at about 9:30:15.</p>
+              <p>The morning brief gathers results dates and ex-dates. At 9:28 the app picks one stock to <b>SHORT</b>: the biggest F&amp;O loser down 3–9.5% (no trade that day if it has under ₹50 Cr traded by 9:28), <b>preferring stocks whose results came out today or yesterday</b> and skipping stocks with an ex-date today. It appears a few seconds after 9:28.</p>
             </div>
             <div className="strategy-step highlight">
-              <span className="step-badge green">9:32 → 9:33 AM</span>
-              <h4>2. Enter only if it is still falling</h4>
-              <p>Check the price 2–3 minutes after the pick. <b>At or below the pick price</b>: sell at <b>market</b>. <b>Above it</b> (it bounced): <b>skip the day</b>. Tested on 1-minute prices over 4 years: +25% with a 1% stop over 475 trades; a late limit order at the pick price lost money.</p>
+              <span className="step-badge green">9:29 → 9:31 AM</span>
+              <h4>2. Sell at 9:29, check at 9:30</h4>
+              <p>Sell the 9:28 pick at <b>market</b> at about 9:29 and place the stop. At 9:30 the app scans again. <b>Same stock</b>: hold. <b>Another stock or none</b>: buy back at about 9:31 and do not take the new one. Tested on 1-minute prices over 4 years: +121.5% over 460 trades with a 1% stop, held to 3:15 PM.</p>
             </div>
             <div className="strategy-step highlight">
               <span className="step-badge green">During the day</span>
@@ -281,7 +281,7 @@ function StrategyGuide() {
             <div className="strategy-step danger">
               <span className="step-badge red">3:15 PM</span>
               <h4>4. Exit</h4>
-              <p>Buy back by 3:15 PM if the stop was not hit. Days with no stock down 3–9.5% have no pick. Paper-trade first and check your 9:30 fill prices.</p>
+              <p>Buy back by 3:15 PM if the stop was not hit. Days with no stock down 3–9.5% have no pick. Paper-trade first and compare your fills with the History tab.</p>
             </div>
           </div>
         </div>
@@ -364,6 +364,7 @@ function History() {
             </button>
             {open === d.date && (
               <div className="history-day-body">
+                {d.routine && <div className="history-slot"><span className="label">Result</span><RoutineResult r={d.routine} /></div>}
                 {d.scans.length ? d.scans.map((s) => (
                   <div key={s.time} className="history-slot">
                     <span className="label">{s.time} {NSE_SCAN_TIMES.includes(s.time) ? '' : '(manual)'}</span>
@@ -374,7 +375,7 @@ function History() {
                         <span>entry {fmt(p.entry)}</span>
                         <span>SL {fmt(p.stopLoss)}</span>
                         {p.newsBasis === 'results' && <span className="pill gain">results</span>}
-                        {NSE_SCAN_TIMES.includes(s.time) && <OutcomeLine outcome={p.outcome} />}
+                        {!d.routine && NSE_SCAN_TIMES.includes(s.time) && <OutcomeLine outcome={p.outcome} />}
                       </div>
                     )) : <small className="muted">{s.note || 'No pick.'}</small>}
                   </div>

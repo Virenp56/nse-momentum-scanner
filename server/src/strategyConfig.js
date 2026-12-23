@@ -47,6 +47,8 @@ export const STRATEGY = {
   // the pick, sell at MARKET only if the price is still at or below the pick
   // price (still falling); if it bounced above it, skip the day.
   // 4 years: 475 trades (57% of days), +7.2% / +20.0% in the two halves.
+  // Replaced on the card 2026-12-23 by the 09:29 routine (sell the 09:28 pick,
+  // buy back at 09:31 if not confirmed: avoid_losers_test.js, +121.5% / 460).
   entry: { rule: "market-if-at-or-below", checkFromMins: 2, checkByMins: 3 },
   targetPct: 0, // 0 = no target, hold until squareOff
   squareOff: "15:15",

@@ -2,7 +2,7 @@
 // Mobile-first "Today" screen: the 09:30 trade as an action plan, with
 // position size for your capital, news / event flags and a market snapshot.
 import { useEffect, useState } from 'react';
-import { OutcomeLine } from './Outcome';
+import { RoutineResult } from './Outcome';
 import { TradeCalc, CopyBtn, MoveStopStep } from './TradeCalc';
 import { api } from './api';
 import { Empty, Flags } from './components';
@@ -24,12 +24,6 @@ function marketPhase() {
   return { label: 'Market closed', open: false };
 }
 
-// "09:30" + 10 -> "9:40"
-function addMins(hhmm, mins) {
-  const [h, m] = hhmm.split(':').map(Number);
-  const t = h * 60 + m + mins;
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-}
 const istClock = (iso) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
 
 // Can this position fill? Compares it with the Rs traded in the stock's last
@@ -76,13 +70,29 @@ function LowTraded({ low }) {
   );
 }
 
-// The 09:30 scan did not confirm the 09:28 likely pick: the tested routine
-// buys it back at about 09:31 and does not take another stock.
-function NotConfirmed({ sold, now }) {
+// The 09:30 scan did not confirm the 09:28 pick: the tested routine buys it
+// back at about 09:31 and does not take another stock.
+function NotConfirmed({ sold, now, late }) {
   return (
-    <div className="alert">
-      <b>{sold} is not confirmed.</b> {now ? `The 9:30 pick is ${now}.` : 'The 9:30 scan gave no pick.'} If you sold {sold}, <b>buy it back now</b> (by about 9:31){now ? ` and do not take ${now}` : ''}. If you did not sell it, there is no trade today.
-    </div>
+    <section className="card trade-card">
+      <span className="pill loss">NOT CONFIRMED</span>
+      <h2 className="trade-symbol">Buy back {sold}</h2>
+      <ol className="steps">
+        <li><b>If you sold {sold}: buy it back at MARKET now</b>{late ? '' : ', by about 9:31'}, and cancel its stop-loss order.</li>
+        <li>If you did not sell it, there is nothing to do.</li>
+        <li>{now ? <>The 9:30 scan now shows <b>{now}</b>. <b>Do not take it</b>: over 4 years, switching to the new stock lost money.</> : <>The 9:30 scan found no stock. No other trade today.</>}</li>
+      </ol>
+    </section>
+  );
+}
+
+// 09:28 found nothing (or too little traded) but 09:30 has a pick: not traded
+function NoTrade({ symbol }) {
+  return (
+    <section className="card slot-card">
+      <div className="section-heading"><div><h2>No trade today</h2><span>There was no pick at 9:28</span></div></div>
+      <p className="muted likely-text">The 9:30 scan found <b>{symbol}</b>, but too late for the tested routine. This happened only 13 times in 4 years, too few to trust, so <b>skip today</b>.</p>
+    </section>
   );
 }
 
@@ -128,44 +138,36 @@ function LikelyPick({ likely, slot }) {
           <ol className="steps">
             <li>Open <b>{first.symbol}</b> in Groww (intraday / MIS).</li>
             <li>At about <b>9:29</b>, <b>SELL at MARKET</b>. Type your fill into <b>Actual entry</b> above, then place the <b>stop-loss buy (SL-M)</b> it shows.</li>
-            <li>At {fmtSlot(slot)} the confirmed card appears. <b>Same stock:</b> hold until 15:15 unless stopped. <b>Different stock:</b> buy {first.symbol} back at about 9:31 and do not take the new one.</li>
+            <li>At {fmtSlot(slot)} the app checks again. <b>Same stock:</b> hold until 15:15 unless stopped. <b>Different stock:</b> buy {first.symbol} back at about 9:31 and do not take the new one.</li>
             <MoveStopStep t={mine} />
           </ol>
           {rest.length > 0 && (
             <p className="muted likely-text">Next in line if the pick changes: {rest.map((c) => `${c.symbol} (${pct(c.changePct)}, ${inr(c.price)})`).join(', ')}.</p>
           )}
-          <p className="muted likely-text">Tested over 4 years on 1-minute prices: selling the likely pick at 9:28–9:30 and buying back at 9:31 if it changes made +58% to +89% (1% stop, hold), vs +42% waiting for the 9:30 card. Earlier than 9:28 was worse.</p>
+          <p className="muted likely-text">Tested over 4 years on 1-minute prices: +121.5% over 460 trades (1% stop, held to 15:15). Selling at 9:31 instead made about half as much per trade.</p>
         </>
       ) : (
-        likely.lowTraded ? <LowTraded low={likely.lowTraded} /> : <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} The {fmtSlot(slot)} scan may still find one; then sell at market by about 9:31.</p>
+        likely.lowTraded ? <LowTraded low={likely.lowTraded} /> : <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} {partial ? `Wait for the ${fmtSlot(slot)} card.` : `If the ${fmtSlot(slot)} scan finds one, it is too late for the tested routine: no trade today.`}</p>
       )}
     </section>
   );
 }
 
-function TradePlan({ pick }) {
+// The 09:30 card. `sold` = the 09:28 pick was this stock (hold it); without a
+// usable 09:28 pick (server asleep, prices missing) it is sold at about 09:31.
+// Tested: backtest/avoid_losers_test.js (09:29) and its LATE=1 mode (09:31).
+function TradePlan({ pick, sold, routine }) {
   const [showWhy, setShowWhy] = useState(false);
   const [mine, setMine] = useState(null); // numbers from the calculator
   const isShort = pick.side === 'sell';
-  const entry = Number(pick.entry || pick.raw?.ltp || 0);
-  const recStop = Number(pick.trade?.stopLossPrice || 0);
-  const stop = mine?.stop || recStop;
-  const target = mine ? mine.target : pick.trade?.targetPrice;
-  const qty = mine?.qty || 0;
+  const price = Number(pick.trade?.entryLimit || pick.entry || pick.raw?.ltp || 0);
+  const entry = sold?.price || price;
+  const slPct = pick.trade?.stopLossPct || 1;
   const exitBy = pick.trade?.squareOff || '15:15';
   // A results meeting is the REASON for a results-driven pick, not a warning
   const isResultsFlag = (f) => /^Results/.test(f.text);
   const high = (pick.flags || []).some((f) => f.level === 'high' && !(pick.newsBasis === 'results' && isResultsFlag(f)));
-  const at = pick.pickTime ? pick.pickTime.replace(/^0/, '') : '9:30';
-  // Entry (backtest/entry_232_test.js, 1-minute data): 2-3 minutes after the
-  // pick, sell at MARKET only if the price is still at or below the pick
-  // price; if it bounced above, skip. Older picks used a 10-minute limit.
-  const limit = Number(pick.trade?.entryLimit || entry);
-  const newRule = pick.trade?.entryRule === 'market-if-at-or-below';
-  const validMins = pick.trade?.entryValidMins || 10;
-  const until = pick.trade?.entryUntil || addMins(pick.pickTime || '09:30', validMins);
-  const checkFrom = pick.trade?.checkFrom || addMins(pick.pickTime || '09:30', 2);
-  const checkBy = pick.trade?.checkBy || addMins(pick.pickTime || '09:30', 3);
+  const tooLate = pick.lateMins >= 2; // made after 09:32: no tested entry any more
   const nc = pick.newsCheck;
 
   return (
@@ -173,7 +175,7 @@ function TradePlan({ pick }) {
       <div className="trade-head">
         <div>
           <span className={`pill ${isShort ? 'loss' : 'gain'}`}>{isShort ? 'SHORT · INTRADAY' : 'BUY · INTRADAY'}</span>
-          {pick.rank > 1 && <span className="pill">2nd pick</span>}
+          {sold && <span className="pill gain">CONFIRMED · HOLD</span>}
           {pick.source === 'upstox' && <span className="pill">Data: Upstox backup (NSE blocked)</span>}
           {pick.lateMins >= 2 && <span className="pill">Made {pick.scannedAt} ({pick.lateMins} min late)</span>}
           {pick.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
@@ -187,61 +189,44 @@ function TradePlan({ pick }) {
         </div>
       </div>
 
-      {pick.outcome && (
-        <div className="outcome-banner"><span className="label">Result</span> <OutcomeLine outcome={pick.outcome} /></div>
-      )}
-      {pick.rank > 1 && (
-        <div className="alert soft">Taking both 1 PM picks? Split your capital between them (set Capital to half). Tested that way: +30.4% over 4 years with a smaller worst drop than #1 alone.</div>
-      )}
+      {routine && <div className="outcome-banner"><span className="label">Result</span><RoutineResult r={routine} /></div>}
       {high && (
         <div className="alert soft">⚠ Event today on this stock. Read the warnings below before trading.</div>
       )}
       <Flags flags={pick.flags} />
 
       <div className="level-grid">
-        {newRule ? (
-          <div><small>Sell only if ≤</small><b>{inr(limit)}</b><CopyBtn value={limit} label="Copy entry price" /><small className="sub">at {checkFrom}–{checkBy}</small></div>
-        ) : (
-          <div><small>{isShort ? 'Sell limit' : 'Buy limit'}</small><b>{inr(limit)}</b><CopyBtn value={limit} label="Copy entry price" /><small className="sub">till {until}</small></div>
-        )}
-        <div><small>Stop-loss</small><b className="neg">{newRule ? `${pick.trade?.stopLossPct}% above fill` : inr(recStop)}</b></div>
-        <div><small>{pick.trade?.targetPrice ? 'Target' : 'Exit by'}</small><b>{pick.trade?.targetPrice ? inr(pick.trade.targetPrice) : exitBy}</b></div>
+        <div><small>{sold ? `Price at ${sold.priceAt || '9:28'}` : 'Price at 9:30'}</small><b>{inr(entry)}</b><CopyBtn value={entry} label="Copy entry price" /><small className="sub">{sold ? 'sold ~9:29' : tooLate ? 'too late to sell' : 'sell at market ~9:31'}</small></div>
+        <div><small>Stop-loss</small><b className="neg">{slPct}%</b><small className="sub">above your fill</small></div>
+        <div><small>Exit by</small><b>{exitBy}</b></div>
       </div>
 
       <h3 className="calc-title">Your trade</h3>
-      <TradeCalc symbol={pick.symbol} side={pick.side} entry={limit} slPct={DEFAULT_SL_PCT} testedSlPct={pick.trade?.stopLossPct} targetPct={DEFAULT_TARGET_PCT} onChange={setMine}>
-        {(c) => (
-          <>
-            {c.stop && Math.abs(c.stop - recStop) >= 0.05 && (
-              <small className="muted">Tested stop for this slot: {pick.trade?.stopLossPct}% ({inr(recStop)}). Your stop: {inr(c.stop)}.</small>
-            )}
-            <SizeCheck position={c.position} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />
-          </>
-        )}
+      <TradeCalc symbol={pick.symbol} side={pick.side} entry={entry} slPct={DEFAULT_SL_PCT} testedSlPct={slPct} targetPct={DEFAULT_TARGET_PCT} onChange={setMine}>
+        {(c) => <SizeCheck position={c.position} recentCr={pick.raw?.recent10mCr} dayCr={pick.raw?.turnoverCr} />}
       </TradeCalc>
 
       <ol className="steps">
-        {newRule ? (
+        {sold ? (
           <>
-            <li>At <b>{checkFrom}–{checkBy}</b>, open Groww and check <b>{pick.symbol}</b>’s price.</li>
-            <li>
-              <b>Price at or below {inr(limit)}</b> (still falling): <b>SELL {qty || '—'} at MARKET</b> (intraday / MIS).<br />
-              <b>Price above {inr(limit)}</b> (it bounced): <b>skip today</b>, no trade.
-            </li>
-            <li>Type your fill price into <b>Actual entry</b> above, so the stop and quantity match your trade.</li>
+            <li><b>Sold {pick.symbol} at 9:29? Keep it.</b> The 9:30 scan has the same stock.</li>
+            <li>Check that <b>Actual entry</b> above is your real fill, and that a <b>stop-loss buy (SL-M)</b> is placed at <b>{inr(mine?.stop)}</b>.</li>
           </>
+        ) : tooLate ? (
+          <li>This pick was made at {pick.scannedAt}, too late for the tested entry. <b>Skip today.</b></li>
         ) : (
           <>
-            <li>
-              Place a <b>LIMIT {isShort ? 'SELL' : 'BUY'}</b> for <b>{qty || '—'} {pick.symbol}</b> (intraday / MIS) at <b>{inr(limit)}</b>.
-              It fills at {inr(limit)} or {isShort ? 'higher' : 'lower'}. Never {isShort ? 'sell below' : 'buy above'} {inr(limit)}.
-            </li>
-            <li>Keep the order open until <b>{until}</b> ({validMins} min after the pick was made). <b>Not filled by {until}? Cancel it and skip the trade.</b></li>
+            <li>There was no usable 9:28 pick today. <b>SELL {mine?.qty || ''} {pick.symbol} at MARKET</b> (intraday / MIS) by about <b>9:31</b>. Later than that: skip.</li>
+            <li>Type your fill into <b>Actual entry</b> above, then place a <b>stop-loss buy (SL-M)</b> at <b>{inr(mine?.stop)}</b>.</li>
           </>
         )}
-        <li>Once filled, place a <b>stop-loss {isShort ? 'buy' : 'sell'}</b> (SL-M) at <b>{inr(stop)}</b>.</li>
-        <MoveStopStep t={mine} />
-        <li>{target ? <>Book profit at <b>{inr(target)}</b> (your target), or exit</> : <>No target: if the stop is not hit, <b>{isShort ? 'buy back' : 'sell'}</b></>} before <b>{exitBy}</b>.</li>
+        {(sold || !tooLate) && (
+          <>
+            <MoveStopStep t={mine} />
+            <li>{mine?.target ? <>Book profit at <b>{inr(mine.target)}</b> (your target), or buy back</> : <>No target: if the stop is not hit, <b>buy back</b></>} before <b>{exitBy}</b>.</li>
+          </>
+        )}
+        {sold && !tooLate && <li><b>Missed the 9:29 sale?</b> You can still sell at market by about <b>9:31</b> (in the 4-year test it made about half as much per trade). Later than that: skip today.</li>}
       </ol>
 
       <button className="link-button" onClick={() => setShowWhy(!showWhy)}>
@@ -250,7 +235,7 @@ function TradePlan({ pick }) {
       {showWhy && (
         <ul className="why-list">
           {(pick.reasons || []).map((r) => <li key={r}>{r}</li>)}
-          <li>Entry: tested on 1-minute prices over 4 years. Selling 2–3 minutes after the pick only when the price is still at or below the pick price made +25% (1% stop, 475 trades); a limit at the pick price placed 1–2 minutes late lost money.</li>
+          <li>Entry: tested on 1-minute prices over 4 years. Selling the 9:28 pick at 9:29 made +121.5% over 460 trades (1% stop, held to 15:15); selling at 9:31 made +61% over 407 trades.</li>
           {nc && <li>News checked at {istClock(nc.at)} ({nc.source === 'live' ? 'live from NSE' : nc.source === 'partial' ? 'partly live, rest from the saved brief' : nc.source === 'saved' ? (/^PC/.test(nc.from || '') ? `collected by your PC on ${nc.savedBrief}` : `from the saved brief of ${nc.savedBrief}`) : 'unavailable'}).</li>}
         </ul>
       )}
@@ -365,20 +350,23 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
         const slotPicks = picks.filter((p) => p.pickTime === t);
         if (!slotPicks.length && !scan && day?.likely?.for === t) return <LikelyPick key={`likely-${t}`} likely={day.likely} slot={t} />;
         const info = SLOT_INFO[t] || { title: `${t} pick`, sub: '' };
-        // 09:28 likely pick that this scan did not confirm
-        const sold = scan && day?.likely?.for === t && day.likely.at < t ? day.likely.candidates?.[0]?.symbol : null;
-        if (slotPicks.length) return (
+        // the 09:28 pick, if it was made in time and on enough prices
+        const lk = day?.likely?.for === t && day.likely.at < t ? day.likely : null;
+        const usable = lk && !(lk.coverage?.total && lk.coverage.loaded < lk.coverage.total * 0.8);
+        const first = lk?.candidates?.[0], pick = slotPicks[0], sold = scan ? first?.symbol : null;
+        if (pick) return (
           <div key={t}>
-            {sold && sold !== slotPicks[0].symbol && <NotConfirmed sold={sold} now={slotPicks[0].symbol} />}
-            {slotPicks.map((p) => <TradePlan key={`${t}-${p.symbol}`} pick={p} />)}
+            {sold && sold !== pick.symbol ? <NotConfirmed sold={sold} now={pick.symbol} late={pick.lateMins >= 2} />
+              : !sold && usable ? <NoTrade symbol={pick.symbol} />
+                : <TradePlan pick={pick} sold={sold ? first : null} routine={day.routine} />}
           </div>
         );
+        if (sold) return <NotConfirmed key={t} sold={sold} />;
         return (
           <section className="card slot-card" key={t}>
             <div className="section-heading">
               <div><h2>{info.title} · {fmtSlot(t)}</h2><span>{info.sub}</span></div>
             </div>
-            {sold && <NotConfirmed sold={sold} />}
             {!scan && day?.failed?.[t] ? (
               <div className="alert">
                 The {fmtSlot(t)} scan failed after {day.failed[t].attempts} tries: {/403|Warmup/i.test(day.failed[t].error) ? 'NSE blocked the request (bot protection).' : day.failed[t].error}
@@ -401,7 +389,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       <MarketSnapshot onOpenBrief={onOpenBrief} />
       {guide}
       <p className="paper-note">
-        Backtest on F&amp;O stocks, Dec 2022–Nov 2026, 1-minute prices, entering 2–3 minutes after the pick only if it is still at or below the pick price: +25% over 475 trades (~0.05% per trade after costs), 1% stop, hold to 3:15 PM. A thin edge: paper-trade first. Not investment advice.
+        Backtest on F&amp;O stocks, Dec 2022–Dec 2026, 1-minute prices, selling the 9:28 pick at 9:29: +121.5% of the trade value over 460 trades (~0.26% per trade after costs), 1% stop, held to 3:15 PM. The same trades with a 0.5% target: −3.4%. Past results may not repeat: paper-trade first. Not investment advice.
       </p>
     </div>
   );
