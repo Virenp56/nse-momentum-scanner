@@ -7,6 +7,7 @@
 //
 // LATE=1: instead sell the 09:30 pick at 09:31 (the 09:29 sale was missed, or
 // 09:28 had no pick; `likely` tells which) and keep it.
+// MINS=2.5,3,4: the same with other minimum falls (`min` tells which).
 // Usage: YEAR=0..3 OUT=file.json node --max-old-space-size=3000 backtest/avoid_losers_test.js
 import fs from "fs";
 import { loadData, toMin, COST_PCT, upstoxJson, cached, isinMap } from "./lib.js";
@@ -56,6 +57,7 @@ const chunks = DAYS ? [{ len: DAYS, endDate: todayIso }] : [0, 1, 2, 3].map((y) 
   return { len: y < 3 ? 364 : 365, endDate: ymd(end) };
 });
 const LATE = process.env.LATE === "1";
+const MINS = (process.env.MINS || "3").split(",").map(Number);
 const YEAR = Number(process.env.YEAR || 0);
 for (let y = YEAR; y <= YEAR; y++) {
   const { len, endDate } = chunks[y];
@@ -70,6 +72,7 @@ for (let y = YEAR; y <= YEAR; y++) {
   for (const date of tradingDays) {
     if (date > endDate) continue;
     const pd = allDaily.filter((x) => x < date).at(-1);
+    for (const MIN of MINS) {
     let info = null;
     const rank = (atMin, one) => {
       const c = [];
@@ -87,7 +90,7 @@ for (let y = YEAR; y <= YEAR; y++) {
           ltp = bars.at(-1).c; turn = (bars.reduce((a, b) => a + b.v, 0) * ltp) / 1e7;
         }
         const p = ((ltp - prev) / prev) * 100;
-        if (-p < 3 || -p > 9.5 || turn < 5) continue;
+        if (-p < MIN || -p > 9.5 || turn < 5) continue;
         if (acts.some((a) => a.s === s && a.d === date)) continue;
         c.push({ s, p, results: meet.some((m) => m.s === s && m.results && (m.d === date || m.d === pd)) });
       }
@@ -105,12 +108,13 @@ for (let y = YEAR; y <= YEAR; y++) {
     const nb = (nifty.bars.get(date) || []).filter((x) => x.t + 5 <= toMin("09:25")), np = nifty.daily.get(pd);
     const at = (t) => m.findLast((x) => x[0] < t)?.[4] ?? open;
     const vol = m.reduce((x, y) => x + y[5], 0);
-    days.push({ date, s, fin, ...(LATE ? { likely } : {}), f: {
+    days.push({ date, s, fin, ...(process.env.MINS ? { min: MIN } : {}), ...(LATE ? { likely } : {}), f: {
       move: (px / prev - 1) * 100, gap: (open / prev - 1) * 100, sinceOpen: (px / open - 1) * 100,
       offLow: (px / Math.min(...m.map((x) => x[3])) - 1) * 100, last5: (px / at(toMin("09:23")) - 1) * 100, last2: (px / at(toMin("09:26")) - 1) * 100,
       vwap: (px / (m.reduce((x, y) => x + ((y[2] + y[3] + y[4]) / 3) * y[5], 0) / vol) - 1) * 100,
       crore: (vol * px) / 1e7, inBand: info?.inBand, results: info?.results,
       nifty: nb.length && np ? (nb.at(-1).c / np - 1) * 100 : null, niftyOpen: nb.length ? (nb.at(-1).c / nb[0].o - 1) * 100 : null } });
+    }
   }
   process.stdout.write(`year ${y} done\n`);
 }
