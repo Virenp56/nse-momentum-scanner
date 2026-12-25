@@ -31,6 +31,18 @@ Weekdays, `Asia/Kolkata` time:
 
 Rules per slot live in `server/src/strategyConfig.js`. A slot already scanned today is not repeated by the schedulers. Use **Manual scan** for ad-hoc captures.
 
+## News job on a new laptop
+
+NSE and BSE refuse the Render server, so a Windows task on a laptop sends the
+results dates and other news on weekdays at 08:50 and 09:15.
+
+1. Install Node.js (LTS) and Git, and clone this repository.
+2. Copy `server/.env` from the old laptop (or create it with `CRON_SECRET=` and
+   the value from the Render settings). Never commit it.
+3. Double-click `setup-news-job.cmd` and wait for the green READY line.
+
+Run it again after moving the project folder. Two laptops may send at the same time.
+
 ## Deployment
 
 See **[DEPLOY.md](DEPLOY.md)** for running the API on Render's free plan: MongoDB Atlas for persistent data (`MONGODB_URI`) and cron-job.org to trigger the jobs on time (`CRON_SECRET`). Without `MONGODB_URI` the server stores data in local files under `server/data/`.
