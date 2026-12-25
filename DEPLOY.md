@@ -6,7 +6,7 @@ Render's free plan has two limits that affect this app:
    The app therefore saves its data (daily scans and picks, monthly runs, the
    morning brief) in **MongoDB Atlas** when `MONGODB_URI` is set.
 2. **The service sleeps after ~15 minutes without visitors**, so its built-in
-   timers can miss 08:30 / 09:10 / 09:30 / 13:00. An outside scheduler
+   timers can miss 08:30 / 09:10 / 09:28 / 09:30. An outside scheduler
    (**cron-job.org**) calls the app at those times instead.
 
 Without `MONGODB_URI` the app falls back to local files in `server/data/`
@@ -62,7 +62,7 @@ Sign up at <https://cron-job.org>. In your account settings set the time zone to
 | Monthly screener | `/api/cron/monthly` | 08:30 |
 | Morning brief | `/api/cron/brief` | 09:10 |
 | 9:30 pick | `/api/cron/scan-0930` | 09:30 |
-| 1 PM pick | `/api/cron/scan-1300` | 13:00 |
+| Results | `/api/cron/results` | 15:20 |
 
 Full URL format: `https://<your-api>.onrender.com/api/cron/scan-0930`
 
@@ -80,8 +80,8 @@ How it behaves:
 - Jobs that already ran today are skipped, so the app's timer and cron-job.org
   never run the same scan twice. `monthly` only runs on the first weekday of
   a month (add `?force=1` to run it on another day).
-- Weekend calls are ignored. Exchange holidays are not known to the app; a
-  scan on a holiday simply finds no fresh data.
+- Keep-awake matters most: the 09:28 likely pick runs only on the app's own timer.
+- Weekend and NSE holiday scans are skipped.
 
 ## 4. Check it works
 
