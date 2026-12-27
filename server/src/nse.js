@@ -1,4 +1,6 @@
 // src/nse.js
+import zlib from "zlib";
+import { Readable, pipeline } from "stream";
 import { chromium } from "playwright-extra";
 import stealth from "puppeteer-extra-plugin-stealth";
 
@@ -270,34 +272,60 @@ export async function fetchChartData(symbol) {
 // candles because NSE's charting endpoint has been returning empty data.
 // ---------------------------------------------------------------------------
 let isinCache = { day: "", map: new Map() };
+let isinPending = null;
 
-// Symbol -> ISIN from NSE's equity list, refreshed daily and kept in the
-// database, so a blocked NSE archive (as on 2026-12-15) falls back to the
-// last saved copy instead of stopping the scan. ISINs rarely change.
+// Upstox's own share list (public file, new every morning about 05:30 IST).
+// 90,000 entries: read piece by piece, as parsing it whole takes over 600 MB
+// and the Render server has 512 MB.
+async function upstoxIsins() {
+  const res = await timedFetch("https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz", {}, 15000);
+  if (!res.ok) throw new Error(`Upstox share list HTTP ${res.status}`);
+  const map = new Map(), text = new TextDecoder();
+  let tail = "";
+  for await (const chunk of pipeline(Readable.fromWeb(res.body), zlib.createGunzip(), () => {})) { // pipeline: a broken download ends the loop with an error
+    const parts = (tail + text.decode(chunk, { stream: true })).split("}");
+    tail = parts.pop();
+    for (const p of parts) {
+      if (!p.includes('"NSE_EQ"') || !p.includes('"instrument_type":"EQ"')) continue;
+      const o = JSON.parse(p.slice(p.indexOf("{")) + "}");
+      if (o.trading_symbol && o.isin) map.set(o.trading_symbol, o.isin);
+    }
+  }
+  if (map.size < 500) throw new Error(`Upstox share list has only ${map.size} shares`);
+  return map;
+}
+async function nseIsins() {
+  const res = await timedFetch("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!res.ok) throw new Error(`EQUITY_L.csv HTTP ${res.status}`);
+  const map = new Map();
+  for (const line of (await res.text()).split(/\r?\n/).slice(1)) {
+    const c = line.split(",");
+    if (c[0] && c[6]) map.set(c[0].trim(), c[6].trim());
+  }
+  if (map.size < 500) throw new Error(`EQUITY_L.csv has only ${map.size} rows`);
+  return map;
+}
+
+// Symbol -> ISIN, refreshed daily and kept in the database. The ISIN changes
+// after a split: BOSCHLTD (ex-date 2026-12-23) had no price in the live scans
+// of 23 and 24 Dec and was the stock to pick on the 24th. Prices come from
+// Upstox, so Upstox's list wins; NSE's list and the last saved copy fill gaps.
 export async function getIsinMap() {
   const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   if (isinCache.day === day && isinCache.map.size) return isinCache.map;
-  try {
-    const res = await timedFetch("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!res.ok) throw new Error(`EQUITY_L.csv HTTP ${res.status}`);
-    const map = new Map();
-    for (const line of (await res.text()).split(/\r?\n/).slice(1)) {
-      const c = line.split(",");
-      if (c[0] && c[6]) map.set(c[0].trim(), c[6].trim());
-    }
-    if (map.size < 500) throw new Error(`EQUITY_L.csv has only ${map.size} rows`);
-    isinCache = { day, map };
-    setDoc("isinmap", { day, pairs: [...map] }).catch(() => {});
+  isinPending ||= (async () => {
+    const [up, nse] = await Promise.allSettled([upstoxIsins(), nseIsins()]);
+    for (const r of [up, nse]) if (r.status === "rejected") console.error("[isin]", r.reason.message);
+    const saved = up.value && nse.value ? null : await getDoc("isinmap").catch(() => null);
+    const map = new Map([...(saved?.pairs || []), ...(nse.value || []), ...(up.value || [])]);
+    if (!map.size) throw up.reason || nse.reason;
+    isinCache = { day, map, from: [up.value && "Upstox", nse.value && "NSE", saved && "saved copy"].filter(Boolean).join(" + ") };
+    if (up.value || nse.value) setDoc("isinmap", { day, pairs: [...map] }).catch(() => {});
     return map;
-  } catch (e) {
-    const saved = await getDoc("isinmap").catch(() => null);
-    if (saved?.pairs?.length) {
-      isinCache = { day, map: new Map(saved.pairs) };
-      return isinCache.map;
-    }
-    throw e;
-  }
+  })().finally(() => (isinPending = null));
+  return isinPending;
 }
+export const isinSource = () => isinCache.from || "none";
 
 // Returns today's CLOSED 5-minute candles [{open,high,low,close,volume}],
 // oldest first. The still-forming candle is dropped.

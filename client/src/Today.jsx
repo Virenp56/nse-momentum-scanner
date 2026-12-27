@@ -153,6 +153,18 @@ function LikelyPick({ likely, slot }) {
   );
 }
 
+// F&O stocks the app got no price for today (e.g. a new share ID after a
+// split), so they could not be checked.
+function MissingPrices({ list }) {
+  if (!list?.length) return null;
+  const names = list.slice(0, 5).join(', ') + (list.length > 5 ? ' and more' : '');
+  return (
+    <div className="alert soft">
+      <span>No price today for <b>{names}</b>, so the app could not check {list.length > 1 ? 'them' : 'it'}. Look in Groww: if {list.length > 1 ? 'one' : 'it'} is down 3% or more, today&apos;s pick may not be the right one.</span>
+    </div>
+  );
+}
+
 // The 09:30 card. `sold` = the 09:28 pick was this stock (hold it); without a
 // usable 09:28 pick (server asleep, prices missing) it is sold at about 09:31.
 // Tested: backtest/avoid_losers_test.js (09:29) and its LATE=1 mode (09:31).
@@ -338,6 +350,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       </div>
 
       <ScanProgress scan={serverScan} />
+      <MissingPrices list={day?.scans?.find((s) => scanTimes.includes(s.time) && s.missing?.length)?.missing || day?.likely?.missing} />
 
       {scanTimes.map((t) => {
         if (day?.closed) return (

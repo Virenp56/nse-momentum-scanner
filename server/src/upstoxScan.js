@@ -32,7 +32,7 @@ export async function fnoUniverse() {
     if (!res.ok) throw new Error(`fo_mktlots.csv HTTP ${res.status}`);
     const symbols = (await res.text()).split(/\r?\n/).slice(1)
       .map((l) => (l.split(",")[1] || "").trim())
-      .filter((s) => s && s !== "SYMBOL" && !/NIFTY/.test(s));
+      .filter((s) => s && s.toUpperCase() !== "SYMBOL" && !/NIFTY/.test(s));
     if (symbols.length < 100) throw new Error(`fo_mktlots.csv has only ${symbols.length} symbols`);
     await setDoc("fnolist", { day, symbols }).catch(() => {});
     return symbols;
@@ -43,13 +43,15 @@ export async function fnoUniverse() {
 }
 
 // Previous session's close for every F&O stock, from Upstox daily candles.
-export async function prefetchPrevCloses(date = istDate(), { deadline = Date.now() + 45000 } = {}) {
+// all: ask for every missing stock (morning jobs). Without it (during a scan) a
+// few missing ones are left alone, to save time.
+export async function prefetchPrevCloses(date = istDate(), { deadline = Date.now() + 45000, all = false } = {}) {
   const key = `prevclose:${date}`;
   const saved = (await getDoc(key).catch(() => null))?.closes || {};
   const [symbols, isin] = await Promise.all([fnoUniverse(), getIsinMap()]);
   // only fetch what is missing (an earlier run may have been cut short)
   const missing = symbols.filter((s) => !saved[s] && isin.get(s));
-  if (missing.length <= symbols.length * 0.03) return saved;
+  if (!missing.length || (!all && missing.length <= symbols.length * 0.03)) return saved;
   const from = addDays(date, -12), to = addDays(date, -1);
   const rows = await pool(missing, 6, async (s) => {
     const url = `https://api.upstox.com/v3/historical-candle/${encodeURIComponent(`NSE_EQ|${isin.get(s)}`)}/days/1/${to}/${from}`;
@@ -58,9 +60,14 @@ export async function prefetchPrevCloses(date = istDate(), { deadline = Date.now
     if (!res.ok) return null;
     const c = ((await res.json())?.data?.candles || []).filter((x) => String(x[0]).slice(0, 10) < date)
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))[0];
-    return c ? [s, c[4]] : null;
+    return c ? [s, c[4], String(c[0]).slice(0, 10)] : null;
   }, { deadline });
-  const closes = { ...saved, ...Object.fromEntries(rows.filter(Boolean)) };
+  // A close older than everyone else's belongs to an old share ID (split) or a
+  // stock that did not trade: treat it as missing rather than use a wrong price.
+  const got = rows.filter(Boolean), days = {};
+  for (const r of got) days[r[2]] = (days[r[2]] || 0) + 1;
+  const latest = got.length >= 20 ? Object.keys(days).sort((a, b) => days[b] - days[a])[0] : addDays(date, -12);
+  const closes = { ...saved, ...Object.fromEntries(got.filter((r) => r[2] >= latest).map((r) => [r[0], r[1]])) };
   await setDoc(key, { date, closes, at: new Date().toISOString() }).catch(() => {});
   return closes;
 }
@@ -78,11 +85,11 @@ export const WATCH = { first: 0.5, preview: 1.5 };
 const near = (p, limit) => p == null || p <= -limit;
 
 export async function firstPass(date, uptoMin, deadline) {
-  const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date, { deadline })]);
+  const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date, { deadline, all: true })]);
   const { bars, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: () => false, limit: 4, deadline });
   const first = Object.fromEntries([...bars].map(([s, b]) => [s, Number((((b.at(-1).c - prev[s]) / prev[s]) * 100).toFixed(2))]));
   await setDoc("watch", { date, first, preview: null });
-  return { loaded: bars.size, total: symbols.length, near: Object.values(first).filter((p) => p <= -WATCH.first).length, refused: stats.refused };
+  return { loaded: bars.size, total: symbols.length, missing: symbols.filter((s) => !bars.has(s)), near: Object.values(first).filter((p) => p <= -WATCH.first).length, refused: stats.refused };
 }
 // The 09:28 % changes, for the 09:30 scan
 export async function savePreviewMoves(date, features) {
@@ -129,7 +136,7 @@ export async function upstoxLosers(date, time, { only = null } = {}) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: Math.round((f.turnoverCr * 1e7) / (f.vwap || f.ltp)) }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, asked: ask.length, total: symbols.length, stale, refused: stats.refused, retryAfterMs: stats.retryAfterMs, ms: Date.now() - t0 };
+  return { losers: { FOSec: { data: losers } }, features, missing: (only || symbols).filter((s) => !features.has(s)), loaded: feats.length, asked: ask.length, total: symbols.length, stale, refused: stats.refused, retryAfterMs: stats.retryAfterMs, ms: Date.now() - t0 };
 }
 
 // Features from 1-MINUTE candles up to `uptoMin` (minutes since midnight IST)
@@ -155,5 +162,5 @@ export async function oneMinuteLosers(symbols, date, uptoMin) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: 0 }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, stale, refused: stats.refused };
+  return { losers: { FOSec: { data: losers } }, features, missing: symbols.filter((s) => !features.has(s)), loaded: feats.length, stale, refused: stats.refused };
 }

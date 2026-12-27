@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cron from "node-cron";
-import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser, fetch1mForDate } from "./nse.js";
+import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser, fetch1mForDate, isinSource } from "./nse.js";
 import { upstoxLosers, prefetchPrevCloses, oneMinuteLosers, fnoUniverse, firstPass, savePreviewMoves, watchList } from "./upstoxScan.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
@@ -186,7 +186,7 @@ async function runScanNow(forcedTime) {
     // Losers list: NSE first; if NSE is blocking the server (it refused the
     // warm-up, or the list does not come within 60 s), build it from Upstox
     // 5-minute candles for every F&O stock (same data as the backtests).
-    let gainers = null, losers = null, features = null, source = "nse", sourceNote = null, nseError = null;
+    let gainers = null, losers = null, features = null, missing = [], source = "nse", sourceNote = null, nseError = null;
     if (Date.now() - nseBlockedAt < 15 * 60000) nseError = "NSE refused the session shortly before";
     else {
       try {
@@ -205,8 +205,9 @@ async function runScanNow(forcedTime) {
       losers = u.losers;
       gainers = { FOSec: { data: [] } };
       features = u.features;
+      missing = u.missing;
       source = "upstox";
-      sourceNote = `${u.loaded}/${u.asked} ${only ? "falling" : "F&O"} stocks in ${Math.round(u.ms / 1000)}s${refused}${u.stale.length ? `; last minute missing for ${u.stale.join(", ")}` : ""}; NSE: ${String(nseError).slice(0, 80)}`;
+      sourceNote = `${u.loaded}/${u.asked} ${only ? "falling" : "F&O"} stocks in ${Math.round(u.ms / 1000)}s${refused}${u.stale.length ? `; last minute missing for ${u.stale.join(", ")}` : ""}${noPrice(missing)}; NSE: ${String(nseError).slice(0, 80)}`;
     }
 
     // Only the F&O lists are used; storing just those keeps each day small
@@ -216,6 +217,7 @@ async function runScanNow(forcedTime) {
       market: source === "upstox" ? "Upstox backup" : "NSE",
       source,
       sourceNote,
+      missing: missing.slice(0, 20), // F&O stocks without a price: shown in the app
       timestamp: new Date().toISOString(),
       gainers: { FOSec: gainers?.FOSec },
       losers: { FOSec: source === "upstox" ? { data: losers.FOSec.data.slice(0, 25) } : losers?.FOSec },
@@ -296,10 +298,12 @@ cron.schedule("20 9 * * 1-5", async () => {
   else await closedToday();
 }, { timezone: "Asia/Kolkata" });
 
+const noPrice = (list) => (list?.length ? `; NO PRICE for ${list.slice(0, 8).join(", ")}${list.length > 8 ? ` and ${list.length - 8} more` : ""}` : "");
+
 // Previous closes for the Upstox backup scan (Upstox only, ~30 s), 08:50 IST.
 cron.schedule("50 8 * * 1-5", () => logJob("prev closes", "schedule", async () => {
-  const c = await prefetchPrevCloses();
-  return `${Object.keys(c).length} F&O previous closes saved`;
+  const c = await prefetchPrevCloses(undefined, { all: true }), none = (await fnoUniverse()).filter((s) => !c[s]);
+  return `${Object.keys(c).length} F&O previous closes saved (share IDs: ${isinSource()})${noPrice(none)}`;
 }).catch((e) => console.error("[prev closes]", e.message)), { timezone: "Asia/Kolkata" });
 
 // First pass over all F&O stocks (Upstox), 09:20, so that 09:28 and 09:30 need
@@ -309,7 +313,7 @@ cron.schedule("5 20 9 * * 1-5", async () => {
   logJob("first pass", "schedule", async () => {
     const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     const r = await firstPass(date, 9 * 60 + 20, Date.parse(`${date}T09:27:00+05:30`));
-    return `${r.loaded}/${r.total} F&O stocks, ${r.near} falling${r.refused ? `, refused ${r.refused}x` : ""}`;
+    return `${r.loaded}/${r.total} F&O stocks, ${r.near} falling${r.refused ? `, refused ${r.refused}x` : ""}${noPrice(r.missing)}`;
   }).catch((e) => console.error("[first pass]", e.message));
 }, { timezone: "Asia/Kolkata" });
 
@@ -359,11 +363,11 @@ async function runLikely(time = "09:30") {
   // if many stocks failed to load (Upstox throttling), say so on the card
   const coverage = { loaded: u.loaded + skipped, total: symbols.length + skipped };
   if (source === "upstox" && u.loaded >= symbols.length * 0.9) await savePreviewMoves(date, u.features).catch((e) => console.error("[watch]", e.message));
-  day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage, lowTraded: recs.lowTraded || null };
+  day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage, lowTraded: recs.lowTraded || null, missing: u.missing.slice(0, 20) };
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;
-  const behind = (source === "upstox" ? ` [Upstox: ${u.loaded}/${symbols.length} stocks${u.refused ? `, refused ${u.refused}x` : ""}]` : "") + (u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "");
+  const behind = (source === "upstox" ? ` [Upstox: ${u.loaded}/${symbols.length} stocks${u.refused ? `, refused ${u.refused}x` : ""}]` : "") + (u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "") + noPrice(u.missing);
   return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}${behind}` : `no likely pick: ${recs.note || "-"}`;
 }
 cron.schedule("28 9 * * 1-5", async () => {

@@ -203,6 +203,7 @@ downloads it again, which can take hours. Judge every idea on **both halves**
 | Problem | Look at |
 |---|---|
 | No pick this morning | `/api/jobs`: "likely 09:30" and "scan 09:30". Often there is simply no stock that fits: expect 9-10 trades a month |
+| "No price today for ..." | The stock could not be checked. After a split the share ID (ISIN) changes; IDs come from Upstox's daily list, then NSE's, then the last saved copy (`getIsinMap`). See "share IDs" in the 08:50 "prev closes" log |
 | 09:30 answer is late | `/api/jobs`: "first pass", and "refused" in the scan lines (Upstox limit, see section 4) |
 | "NSE blocked" in the log | Normal. The Upstox backup takes over. Restarting does not help |
 | News is old | `server/data/send-news.log`, then the "news" job in `/api/jobs` |
