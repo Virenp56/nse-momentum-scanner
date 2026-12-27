@@ -1,5 +1,6 @@
 // scripts/send-news.js
-// Runs on the user's PC (Windows task "NSE Scanner News", weekday mornings).
+// Runs on the user's PC (Windows task "NSE Scanner News": weekday
+// mornings and every evening at 20:00, which covers the next morning).
 // NSE and BSE refuse the Render server but not this PC, so the PC collects
 // results dates, ex-dates, announcements, the F&O ban list and NSE's holiday
 // list and sends them to the server. Needs CRON_SECRET in server/.env (the

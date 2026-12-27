@@ -1,4 +1,4 @@
-# Sets up the morning news job on a (new) Windows laptop. Start it by
+# Sets up the news job (mornings and evenings) on a (new) Windows laptop. Start it by
 # double-clicking setup-news-job.cmd in the project folder. Safe to run again.
 # Needs Node.js, and server\.env copied from the old laptop (CRON_SECRET, the
 # same value as on Render). The key is never shown.
@@ -31,11 +31,13 @@ if (-not (Test-Path (Join-Path $server 'node_modules\playwright'))) {
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'The browser download failed. Check the internet connection and run this file again.' }
 Write-Host 'OK'
 
-Write-Step '4/5 Creating the Windows task (Monday to Friday, 08:50 and 09:15)'
+Write-Step '4/5 Creating the Windows task (Monday to Friday 08:50 and 09:15, every evening 20:00)'
 try {
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$($node.Source)`" scripts\send-news.js" -WorkingDirectory $server
   $week = 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'
-  $triggers = '08:50', '09:15' | ForEach-Object { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $week -At $_ }
+  $triggers = @('08:50', '09:15' | ForEach-Object { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $week -At $_ })
+  # evenings: the next morning is covered even when the laptop is off then
+  $triggers += New-ScheduledTaskTrigger -Daily -At '20:00'
   # also on battery, and as soon as possible when the laptop was off at that time
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Description 'Sends results dates and other news to the NSE Momentum Scanner server.' -Force -ErrorAction Stop | Out-Null
@@ -57,5 +59,5 @@ if ($line -notmatch ' sent\.') { Stop-Setup 'The news was not sent. "HTTP 401" o
 if ($line -match '(meetings|ex-dates) failed') { Stop-Setup 'The server was reached, but NSE and BSE did not answer. Run this file again later.' }
 $next = (Get-ScheduledTaskInfo -TaskName $TaskName).NextRunTime
 Write-Host "`nREADY. Next automatic run: $($next.ToString('dddd dd MMM yyyy HH:mm'))" -ForegroundColor Green
-Write-Host 'Keep the laptop on and connected by 09:10 on trading days. Do not move this project folder; if you do, run this file again.'
+Write-Host 'Keep the laptop on and connected at 20:00 in the evening, or by 09:10 on trading days (best: both). Do not move this project folder; if you do, run this file again.'
 exit 0

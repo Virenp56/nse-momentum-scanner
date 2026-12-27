@@ -245,7 +245,9 @@ export async function scanNews({ live = true } = {}) {
     const b = await safe("BSE backup news", () => Promise.race([bseNews(today, lastSession), new Promise((_, no) => setTimeout(() => no(new Error("took over 10 s")), 10000))]), errors);
     if (b) saved = { ...(saved || {}), ...b, date: today, announcements: saved?.announcements || [], newsAsOf: { ...(saved?.newsAsOf || {}), meetings: today, actions: today }, newsSource: "BSE" };
   }
-  const fallback = saved?.date && saved.date >= addDays(today, -4) ? saved : null;
+  // usable when the brief itself or any of its news lists (from the PC, e.g. the
+  // evening before) is at most 4 days old; choose() below checks each list
+  const fallback = [saved?.date, ...NEWS_LISTS.map((f) => newsAsOf(saved, f))].some((d) => d && d >= addDays(today, -4)) ? saved : null;
 
   const meetings = live ? await safe("board meetings", () => fetchNseJson(meetingsUrl(lastSession, today)), errors) : null;
   const actions = live ? await safe("corporate actions", () => fetchNseJson(ACTIONS_URL), errors) : null;

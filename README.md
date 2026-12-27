@@ -40,7 +40,8 @@ Trading rules live in `server/src/strategyConfig.js`. Nothing is scanned on NSE 
 ## News job on a new laptop
 
 NSE and BSE refuse the Render server, so a Windows task on a laptop sends the
-results dates and other news on weekdays at 08:50 and 09:15.
+results dates and other news on weekdays at 08:50 and 09:15, and every
+evening at 20:00 for the next morning.
 
 1. Install Node.js (LTS) and Git, and clone this repository.
 2. Copy `server/.env` from the old laptop (or create it with `CRON_SECRET=` and

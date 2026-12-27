@@ -37,7 +37,7 @@ low volatility), see `MONTHLY` in the same file.
 ## 2. How the parts fit together
 
 ```
-Laptop (Windows task, 08:50 + 09:15) -- news --> Render: Express API --> MongoDB Atlas
+Laptop (task, 08:50 + 09:15 + 20:00) -- news ---> Render: Express API --> MongoDB Atlas
 NSE website / Upstox public candles  -- prices ->  (server/)
                                                       ^
 Netlify: React app (client/) ------- /api ------------+
@@ -120,9 +120,11 @@ Leave `MONGODB_URI` empty for local work, so tests cannot touch live data.
 1. Put the real `CRON_SECRET` in `server/.env`. **The owner does this**, from the
    old laptop or the Render settings.
 2. Double-click `setup-news-job.cmd` and wait for the green READY line. It
-   installs, creates the task "NSE Scanner News" (Mon-Fri 08:50 and 09:15) and
+   installs, creates the task "NSE Scanner News" (Mon-Fri 08:50 and 09:15, every evening 20:00) and
    sends the news once.
-3. The laptop must be on, signed in and connected by 09:10 on trading days.
+3. The laptop must be on, signed in and connected at 20:00 the evening before or
+   by 09:10 on trading days (best: both). A missed run starts when it is on again.
+   Saved lists are used for up to 4 days.
 
 Log: `server/data/send-news.log`. Run the setup again if the folder is moved.
 Hosting from zero (Render, Atlas, cron-job.org): see `DEPLOY.md`.
