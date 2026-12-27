@@ -9,7 +9,9 @@
 import { getDoc, setDoc } from "./db.js";
 import { getIsinMap, timedFetch } from "./nse.js";
 import { pool, freshBars, toFiveMinute } from "./candles.js";
-import { stockFeatures } from "./recommendations.js";
+import { stockFeatures, newsEvents } from "./recommendations.js";
+import { getBrief } from "./brief.js";
+import { previousSession } from "./holidays.js";
 
 const istDate = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -41,7 +43,7 @@ export async function fnoUniverse() {
 }
 
 // Previous session's close for every F&O stock, from Upstox daily candles.
-export async function prefetchPrevCloses(date = istDate()) {
+export async function prefetchPrevCloses(date = istDate(), { deadline = Date.now() + 45000 } = {}) {
   const key = `prevclose:${date}`;
   const saved = (await getDoc(key).catch(() => null))?.closes || {};
   const [symbols, isin] = await Promise.all([fnoUniverse(), getIsinMap()]);
@@ -52,24 +54,63 @@ export async function prefetchPrevCloses(date = istDate()) {
   const rows = await pool(missing, 6, async (s) => {
     const url = `https://api.upstox.com/v3/historical-candle/${encodeURIComponent(`NSE_EQ|${isin.get(s)}`)}/days/1/${to}/${from}`;
     const res = await timedFetch(url, { headers: { Accept: "application/json" } }, 10000);
-    if (res.status === 429) throw new Error("429");
+    if (res.status === 429) throw Object.assign(new Error("429"), { retryAfterMs: Number(res.headers.get("retry-after")) * 1000 || 0 });
     if (!res.ok) return null;
     const c = ((await res.json())?.data?.candles || []).filter((x) => String(x[0]).slice(0, 10) < date)
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))[0];
     return c ? [s, c[4]] : null;
-  });
+  }, { deadline });
   const closes = { ...saved, ...Object.fromEntries(rows.filter(Boolean)) };
   await setDoc(key, { date, closes, at: new Date().toISOString() }).catch(() => {});
   return closes;
 }
 
-// Losers list at `time` on `date` from Upstox. Returns
+// ---- Watch list: fewer requests at 09:28 and 09:30 ------------------------------
+// Upstox refuses an address that asks too much (2026-12-24: all ~219 stocks at
+// 09:28 and again at 09:30; the answer came at 09:38). So every stock is asked
+// once, early (firstPass, 09:20), when there is time to wait if refused; the
+// 09:28 preview asks only stocks down WATCH.first % by then, and the 09:30 scan
+// only those down WATCH.preview % at 09:28; stocks with results today or last
+// session are always asked. backtest/watchlist_test.js: on all 986 days of 4
+// years both picks are the same as with every stock (with 1% at 09:20: 6 days
+// differ), typically 41 stocks at 09:28 and 17 at 09:30.
+export const WATCH = { first: 0.5, preview: 1.5 };
+const near = (p, limit) => p == null || p <= -limit;
+
+export async function firstPass(date, uptoMin, deadline) {
+  const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date, { deadline })]);
+  const { bars, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: () => false, limit: 4, deadline });
+  const first = Object.fromEntries([...bars].map(([s, b]) => [s, Number((((b.at(-1).c - prev[s]) / prev[s]) * 100).toFixed(2))]));
+  await setDoc("watch", { date, first, preview: null });
+  return { loaded: bars.size, total: symbols.length, near: Object.values(first).filter((p) => p <= -WATCH.first).length, refused: stats.refused };
+}
+// The 09:28 % changes, for the 09:30 scan
+export async function savePreviewMoves(date, features) {
+  const w = await getDoc("watch");
+  await setDoc("watch", { date, first: w?.date === date ? w.first : {}, preview: Object.fromEntries([...features].map(([s, f]) => [s, Number(f.pChange.toFixed(2))])) });
+}
+// Stocks worth asking now, or null (= ask all) when neither the first pass nor
+// the preview covers 90% of the stocks. One without a price is always asked.
+export async function watchList(date) {
+  const w = await getDoc("watch").catch(() => null);
+  if (w?.date !== date) return null;
+  const symbols = await fnoUniverse();
+  const brief = await getBrief().catch(() => null);
+  const results = newsEvents(brief && { ...brief, date, lastSession: await previousSession(date) })?.results || new Set();
+  const covers = (m) => m && Object.keys(m).length >= symbols.length * 0.9;
+  if (!covers(w.first)) return covers(w.preview) ? symbols.filter((s) => results.has(s) || near(w.preview[s], WATCH.preview)) : null;
+  return symbols.filter((s) => results.has(s) || (near(w.first[s], WATCH.first) && (!w.preview || near(w.preview[s], WATCH.preview))));
+}
+
+// Losers list at `time` on `date` from Upstox. only: the watch list, or null
+// for every F&O stock. Returns
 //   { losers: NSE-shaped { FOSec: { data } }, features: Map symbol -> features,
-//     loaded, total, ms }
-export async function upstoxLosers(date, time) {
+//     loaded, asked, total, stale, refused, ms }
+export async function upstoxLosers(date, time, { only = null } = {}) {
   const t0 = Date.now();
   const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date)]);
-  const { bars: all, stale } = await freshBars(symbols.filter((s) => prev[s]), date, toMin(time), { matters: nearBand(prev) });
+  const ask = (only || symbols).filter((s) => prev[s]);
+  const { bars: all, stale, stats } = await freshBars(ask, date, toMin(time), { matters: nearBand(prev) });
   const rows = [...all].map(([s, one]) => {
     const bars = toFiveMinute(one);
     const ltp = one.at(-1).c;
@@ -88,7 +129,7 @@ export async function upstoxLosers(date, time) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: Math.round((f.turnoverCr * 1e7) / (f.vwap || f.ltp)) }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, total: symbols.length, stale, ms: Date.now() - t0 };
+  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, asked: ask.length, total: symbols.length, stale, refused: stats.refused, retryAfterMs: stats.retryAfterMs, ms: Date.now() - t0 };
 }
 
 // Features from 1-MINUTE candles up to `uptoMin` (minutes since midnight IST)
@@ -98,7 +139,7 @@ export async function upstoxLosers(date, time) {
 // ending at uptoMin to be published. Returns { losers, features, loaded }.
 export async function oneMinuteLosers(symbols, date, uptoMin) {
   const prev = await prefetchPrevCloses(date);
-  const { bars: all, stale } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: nearBand(prev), maxWaitMs: 14000, pauseMs: 4000 }); // keep the preview before the 09:29 entry
+  const { bars: all, stale, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: nearBand(prev), maxWaitMs: 14000, pauseMs: 4000, deadline: Date.now() + 40000 }); // keep the preview before the 09:29 entry
   const rows = [...all].map(([s, bars]) => {
     const ltp = bars.at(-1).c;
     let pv = 0, vol = 0;
@@ -114,5 +155,5 @@ export async function oneMinuteLosers(symbols, date, uptoMin) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: 0 }));
-  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, stale };
+  return { losers: { FOSec: { data: losers } }, features, loaded: feats.length, stale, refused: stats.refused };
 }

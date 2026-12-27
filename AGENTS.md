@@ -73,7 +73,8 @@ cron-job.org: pings the API so the free server stays awake
 ### Schedules (in `index.js`, Asia/Kolkata, weekdays, skipped on NSE holidays where it matters)
 
 08:30 monthly screener (first weekday of the month) · 08:45 holiday list ·
-08:50 previous closes · 09:10 brief · 09:24 NSE check (again 09:27 if refused) ·
+08:50 previous closes · 09:10 brief · 09:20 first pass over all F&O stocks
+(Upstox) · 09:24 NSE check (again 09:27 if refused) ·
 09:28 likely pick · 09:30 scan · 09:33 and 09:37 catch-up if the scan is missing ·
 15:20 results.
 
@@ -141,6 +142,10 @@ Hosting from zero (Render, Atlas, cron-job.org): see `DEPLOY.md`.
 - Scans must finish within seconds. Do not add slow steps between 09:24 and 09:33.
 - If an exchange refuses the server, do not disguise it. Use the backup source.
 - Upstox limits requests: about 4 per second, 1 month of 5-minute candles per call.
+  It also refuses (HTTP 429, "retry after" up to 7 minutes) after a few hundred
+  in a short time. So only the 09:20 pass asks for all ~219 stocks; 09:28 and
+  09:30 ask only for those already falling (`watchList` in `upstoxScan.js`).
+  Give every group of Upstox calls a `deadline`.
 - The app is used on a phone: check at 375 px width.
 - The owner prefers short, plain-language answers with the honest result,
   including when an idea does not work.
@@ -198,6 +203,7 @@ downloads it again, which can take hours. Judge every idea on **both halves**
 | Problem | Look at |
 |---|---|
 | No pick this morning | `/api/jobs`: "likely 09:30" and "scan 09:30". Often there is simply no stock that fits: expect 9-10 trades a month |
+| 09:30 answer is late | `/api/jobs`: "first pass", and "refused" in the scan lines (Upstox limit, see section 4) |
 | "NSE blocked" in the log | Normal. The Upstox backup takes over. Restarting does not help |
 | News is old | `server/data/send-news.log`, then the "news" job in `/api/jobs` |
 | News job says HTTP 401 | `CRON_SECRET` differs between the laptop and Render |

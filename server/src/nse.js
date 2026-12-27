@@ -350,7 +350,7 @@ export async function fetch1mForDate(symbol, date) {
     ? `https://api.upstox.com/v3/historical-candle/intraday/${key}/minutes/1`
     : `https://api.upstox.com/v3/historical-candle/${key}/minutes/1/${date}/${date}`;
   const res = await timedFetch(url, { headers: { Accept: "application/json" } }, 10000);
-  if (!res.ok) throw new Error(`Upstox 1m HTTP ${res.status} for ${symbol} ${date}`);
+  if (!res.ok) throw Object.assign(new Error(`Upstox 1m HTTP ${res.status} for ${symbol} ${date}`), { retryAfterMs: Number(res.headers.get("retry-after")) * 1000 || 0 });
   const json = await res.json();
   const now = Date.now();
   return (json?.data?.candles || [])
