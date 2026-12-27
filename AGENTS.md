@@ -70,8 +70,6 @@ cron-job.org: pings the API so the free server stays awake
 | `client/src/TradeCalc.jsx` | Quantity, stop, target, charges |
 | `client/src/Outcome.jsx`, `App.jsx` | Live record, History, page layout |
 
-`server/src/aiAnalyzer.js` and `crypto.js` are old and not used by anything.
-
 ### Schedules (in `index.js`, Asia/Kolkata, weekdays, skipped on NSE holidays where it matters)
 
 08:30 monthly screener (first weekday of the month) · 08:45 holiday list ·
