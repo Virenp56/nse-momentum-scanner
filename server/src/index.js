@@ -20,6 +20,7 @@ import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
 import { logJob, getJobs, logServerStart, serverStartedAt, logNote } from "./jobs.js";
 import { marketStatus, refreshHolidays } from "./holidays.js";
 import { importNews } from "./pcNews.js";
+import { morningAlert, watchTrade } from "./tradeAlerts.js";
 import { publicKey, subscribe, unsubscribe, sendTest, likelyAlert, checkAlert, alertOnce } from "./push.js";
 
 // Exchange holidays: every morning job asks this first. Returns the reason
@@ -131,6 +132,7 @@ async function runScanWithRetryNow(time, attempts) {
       if (/already in progress/.test(e.message)) break;
       scanState.lastError = e.message.slice(0, 160);
       if (i < attempts - 1) {
+        if (PICK_TIMES.includes(time)) alertNow("retry", "9:30 check failed, trying again", "The next try starts within a minute. Do not sell a new stock until the answer comes.");
         const wait = waits[i] || 60000;
         scanState.waitingUntil = new Date(Date.now() + wait).toISOString();
         await new Promise((r) => setTimeout(r, wait));
@@ -172,6 +174,7 @@ function loggedScan(forcedTime, trigger) {
     if (retry) alertCheck(time);
   });
 }
+const alertNow = (kind, title, body) => { alertOnce(kind, istToday(), { title, body }).catch(() => {}); };
 // Phone alert after the 09:30 scan (also when it failed); not waited for.
 const alertCheck = (time) => getToday().then((day) => alertOnce(time, istToday(), checkAlert(day, time))).catch(() => {});
 const slotInFlight = new Set(); // slot scans running or waiting between retries
@@ -317,6 +320,7 @@ cron.schedule("5 20 9 * * 1-5", async () => {
   logJob("first pass", "schedule", async () => {
     const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     const r = await firstPass(date, 9 * 60 + 20, Date.parse(`${date}T09:27:00+05:30`));
+    if (r.loaded < r.total * 0.8) alertNow("prices", "Prices are loading slowly", `Only ${r.loaded} of ${r.total} stocks at 9:20. The app tries again at 9:28.`);
     return `${r.loaded}/${r.total} F&O stocks, ${r.near} falling${r.refused ? `, refused ${r.refused}x` : ""}${noPrice(r.missing)}`;
   }).catch((e) => console.error("[first pass]", e.message));
 }, { timezone: "Asia/Kolkata" });
@@ -398,6 +402,7 @@ const warmUp = (time, label, holdMs) =>
   })).catch((e) => {
     nseBlockedAt = Date.now();
     console.error(`[warm-up ${time}]`, e.message);
+    alertNow("nse", "NSE has blocked the app", "This happens often. Prices now come from the Upstox backup and the scan goes on. Nothing to do.");
     logNote(`warm-up ${time}`, "schedule", `${label}: NSE blocked - scans use the Upstox backup`, false).catch(() => {});
   });
 for (const time of scanTimes) {
@@ -436,6 +441,15 @@ for (const time of scanTimes) {
   }
 }
 
+// 09:12: ready, or what is missing (also "market closed")
+cron.schedule("0 12 9 * * 1-5", async () => morningAlert(await closedToday()).catch((e) => console.error("[morning alert]", e.message)), { timezone: "Asia/Kolkata" });
+// 09:29:20: the preview did not run at all (restart, or a scan was busy)
+cron.schedule("20 29 9 * * 1-5", async () => {
+  const day = await getToday().catch(() => null);
+  if (day && !day.closed && !day.likely) alertOnce("09:28", istToday(), likelyAlert(day, indiaTime()));
+}, { timezone: "Asia/Kolkata" });
+// follow the picked stock every minute, 09:33 to 15:20
+cron.schedule("10 * 9-15 * * 1-5", () => { const t = indiaTime(); if (t >= "09:33" && t <= "15:25") watchTrade(); }, { timezone: "Asia/Kolkata" });
 // 09:32: tell the phone when a stock was sold at 09:29 and the check is still not there
 cron.schedule("0 32 9 * * 1-5", async () => {
   const day = await getToday().catch(() => null);
@@ -547,7 +561,8 @@ app.delete("/api/today", async (_, res, next) => {
   cron.schedule(
     `${minute} ${hour} * * 1-5`,
     () => {
-      if (isFirstWeekdayOfMonth()) logJob("monthly", "schedule", () => runMonthly().then(() => "monthly run done")).catch(console.error);
+      if (isFirstWeekdayOfMonth()) logJob("monthly", "schedule", () => runMonthly().then(() => "monthly run done"))
+        .then(() => alertNow("monthly", "Monthly list is ready", "Open the Monthly tab to see this month's stocks."), (e) => { console.error(e); alertNow("monthly", "Monthly list failed", "Open the More page and look at the job log."); });
     },
     { timezone: "Asia/Kolkata" }
   );

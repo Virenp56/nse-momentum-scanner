@@ -49,7 +49,7 @@ export function Alerts() {
         <>
           <button className={on ? 'action' : 'action primary'} disabled={busy} onClick={on ? turnOff : turnOn}>
             <span>{on ? '✕' : '◔'}</span>
-            <div><b>{busy ? 'Please wait…' : on ? 'Turn alerts off' : 'Turn alerts on'}</b><small>9:28 likely pick and the 9:30 check, also when the app is closed</small></div>
+            <div><b>{busy ? 'Please wait…' : on ? 'Turn alerts off' : 'Turn alerts on'}</b><small>Picks, problems, target, stop and 15:10 exit, also when the app is closed</small></div>
             <i>›</i>
           </button>
           {on && (

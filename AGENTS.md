@@ -65,6 +65,7 @@ cron-job.org: pings the API so the free server stays awake
 | `server/src/outcomes.js` | Live record: replays each day after the close |
 | `server/src/db.js`, `storage.js`, `jobs.js` | Key-value storage, day records, job log |
 | `server/src/push.js`, `client/public/sw.js`, `client/src/Alerts.jsx` | Phone alerts (Web Push): 09:28 pick and 09:30 check, once each. Switched on per device on the More page. Keys and device addresses are in the database (`pushkeys`, `pushsubs`): never print them |
+| `server/src/tradeAlerts.js` | More alerts: 09:12 ready / problem / market closed, then target, +0.75%, stop, 15:10 exit and result, from the market price (it cannot see the broker account). Needs the server awake until 15:30: cron-job.org `*/10 8-15 * * 1-5` |
 | `server/scripts/` | News job for the laptop and its setup |
 | `server/backtest/` | Research scripts. Never used by the live app |
 | `client/src/Today.jsx` | 09:28 and 09:30 cards |

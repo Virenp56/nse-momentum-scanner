@@ -65,7 +65,7 @@ let lastTest = 0;
 export async function sendTest(endpoint) {
   if (Date.now() - lastTest < 3000) throw Object.assign(new Error("wait a few seconds"), { status: 429 });
   lastTest = Date.now();
-  const r = await send({ title: "Test alert", body: "Alerts work. You will get one at about 9:28 and one after the 9:30 check.", tag: "test" }, String(endpoint || "-"));
+  const r = await send({ title: "Test alert", body: "Alerts work. On trading days the first one comes at about 9:12.", tag: "test" }, String(endpoint || "-"));
   if (!r.sent) throw bad(r.of ? `not delivered: ${r.errors.join(", ")}` : "this device is not registered");
 }
 
@@ -101,15 +101,18 @@ export function checkAlert(day, time = "09:30") {
 // Sends once per day and kind, even after a restart. Never throws.
 let alerts = Promise.resolve(); // one at a time, so two scans cannot both send it
 export const alertOnce = (kind, date, message) => (alerts = alerts.then(() => sendOnce(kind, date, message)));
+const sentHere = new Set(); // saves a database read for repeated calls
 async function sendOnce(kind, date, message) {
-  if (!message) return;
+  if (!message || sentHere.has(`${date} ${kind} ${message.title}`)) return;
   try {
     const key = `${date} ${kind} ${message.title}`, sent = (await getDoc("pushsent"))?.keys || [];
+    sentHere.add(key);
     if (sent.includes(key)) return;
-    await setDoc("pushsent", { keys: [...sent, key].slice(-20) });
-    const r = await send({ ...message, tag: "pick" });
+    await setDoc("pushsent", { keys: [...sent, key].slice(-60) });
+    const r = await send({ ...message, tag: kind }); // own tag: a new alert does not hide another kind
     if (r.of) await logNote("alert", "system", `"${message.title}" sent to ${r.sent} of ${r.of} devices${r.errors.length ? ` (${r.errors.join(", ")})` : ""}`, r.sent > 0);
   } catch (e) {
+    sentHere.delete(`${date} ${kind} ${message.title}`); // not saved as sent: may be tried again
     console.error("[alert]", e.message);
   }
 }
