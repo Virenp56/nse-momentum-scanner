@@ -362,12 +362,13 @@ async function runLikely(time = "09:30") {
   const day = await getToday();
   // if many stocks failed to load (Upstox throttling), say so on the card
   const coverage = { loaded: u.loaded + skipped, total: symbols.length + skipped };
-  if (source === "upstox" && u.loaded >= symbols.length * 0.9) await savePreviewMoves(date, u.features).catch((e) => console.error("[watch]", e.message));
+  if (source === "upstox" && u.loaded) await savePreviewMoves(date, u.features).catch((e) => console.error("[watch]", e.message));
   day.likely = { for: time, at: now, source, note: recs.note || null, candidates, coverage, lowTraded: recs.lowTraded || null, missing: u.missing.slice(0, 20) };
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;
   const behind = (source === "upstox" ? ` [Upstox: ${u.loaded}/${symbols.length} stocks${u.refused ? `, refused ${u.refused}x` : ""}]` : "") + (u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "") + noPrice(u.missing);
+  if (coverage.loaded < coverage.total * 0.8) return Promise.reject(new Error(`PRICES NOT LOADED: ${u.loaded} of ${symbols.length} asked${behind}`));
   return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}${behind}` : `no likely pick: ${recs.note || "-"}`;
 }
 cron.schedule("28 9 * * 1-5", async () => {

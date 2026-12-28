@@ -148,6 +148,9 @@ Hosting from zero (Render, Atlas, cron-job.org): see `DEPLOY.md`.
   in a short time. So only the 09:20 pass asks for all ~219 stocks; 09:28 and
   09:30 ask only for those already falling (`watchList` in `upstoxScan.js`).
   Give every group of Upstox calls a `deadline`.
+  On Render most requests right after a refusal still work: slow down and keep
+  trying until the deadline (`pool` in `candles.js`), do not give up at the first
+  one (that left 28 Dec 2026 without a 09:28 answer). A laptop behaves differently.
 - The app is used on a phone: check at 375 px width.
 - The owner prefers short, plain-language answers with the honest result,
   including when an idea does not work.

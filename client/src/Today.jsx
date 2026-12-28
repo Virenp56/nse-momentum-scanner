@@ -105,7 +105,7 @@ function LikelyPick({ likely, slot }) {
   const partial = cov && cov.total && cov.loaded < cov.total * 0.8;
   return (
     <section className="card likely-card">
-      {partial && <div className="alert soft">Prices loaded for only {cov.loaded} of {cov.total} stocks: this preview may be wrong. Wait for the {fmtSlot(slot)} card.</div>}
+      {partial && <div className="alert soft"><span><b>Prices failed to load</b> ({cov.loaded} of {cov.total} stocks), so this is not a real answer. Do not sell at 9:29. Wait for the {fmtSlot(slot)} card.</span></div>}
       <div className="trade-head">
         <div>
           <span className="pill">LIKELY PICK · {likely.at}</span>
@@ -116,7 +116,7 @@ function LikelyPick({ likely, slot }) {
               {first.newsBasis === 'results' && <span className="pill gain">Results-driven</span>}
             </>
           ) : (
-            <h2 className="trade-symbol">{likely.lowTraded ? 'No trade today' : 'No stock yet'}</h2>
+            <h2 className="trade-symbol">{partial ? 'Prices not loaded' : likely.lowTraded ? 'No trade today' : 'No stock yet'}</h2>
           )}
         </div>
         <div className="trade-time">
@@ -147,7 +147,7 @@ function LikelyPick({ likely, slot }) {
           <p className="muted likely-text">Tested over 4 years on 1-minute prices: +121.5% over 460 trades (1% stop, held to 15:15). Selling at 9:31 instead made about half as much per trade.</p>
         </>
       ) : (
-        likely.lowTraded ? <LowTraded low={likely.lowTraded} /> : <p className="muted likely-text">{likely.note || 'No F&O loser in the 3–9.5% band yet.'} {partial ? `Wait for the ${fmtSlot(slot)} card.` : `If the ${fmtSlot(slot)} scan finds one, it is too late for the tested routine: no trade today.`}</p>
+        likely.lowTraded ? <LowTraded low={likely.lowTraded} /> : <p className="muted likely-text">{partial ? '' : likely.note || 'No F&O loser in the 3–9.5% band yet.'} {partial ? `Wait for the ${fmtSlot(slot)} card.` : `If the ${fmtSlot(slot)} scan finds one, it is too late for the tested routine: no trade today.`}</p>
       )}
     </section>
   );
@@ -350,7 +350,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       </div>
 
       <ScanProgress scan={serverScan} />
-      <MissingPrices list={day?.scans?.find((s) => scanTimes.includes(s.time) && s.missing?.length)?.missing || day?.likely?.missing} />
+      <MissingPrices list={!day?.scans?.length && day?.likely?.coverage?.loaded < day?.likely?.coverage?.total * 0.8 ? null : day?.scans?.find((s) => scanTimes.includes(s.time) && s.missing?.length)?.missing || day?.likely?.missing} />
 
       {scanTimes.map((t) => {
         if (day?.closed) return (

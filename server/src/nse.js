@@ -273,6 +273,11 @@ export async function fetchChartData(symbol) {
 // ---------------------------------------------------------------------------
 let isinCache = { day: "", map: new Map() };
 let isinPending = null;
+let fnoFromUpstox = []; // F&O stocks, from the same file
+export async function upstoxFno() {
+  await getIsinMap();
+  return fnoFromUpstox;
+}
 
 // Upstox's own share list (public file, new every morning about 05:30 IST).
 // 90,000 entries: read piece by piece, as parsing it whole takes over 600 MB
@@ -280,18 +285,23 @@ let isinPending = null;
 async function upstoxIsins() {
   const res = await timedFetch("https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz", {}, 15000);
   if (!res.ok) throw new Error(`Upstox share list HTTP ${res.status}`);
-  const map = new Map(), text = new TextDecoder();
+  const map = new Map(), fno = new Set(), text = new TextDecoder();
   let tail = "";
   for await (const chunk of pipeline(Readable.fromWeb(res.body), zlib.createGunzip(), () => {})) { // pipeline: a broken download ends the loop with an error
     const parts = (tail + text.decode(chunk, { stream: true })).split("}");
     tail = parts.pop();
     for (const p of parts) {
+      if (p.includes('"NSE_FO"') && p.includes('"instrument_type":"FUT"') && p.includes('"asset_type":"EQUITY"')) {
+        const o = JSON.parse(p.slice(p.indexOf("{")) + "}");
+        if (o.underlying_symbol || o.asset_symbol) fno.add(o.underlying_symbol || o.asset_symbol);
+      }
       if (!p.includes('"NSE_EQ"') || !p.includes('"instrument_type":"EQ"')) continue;
       const o = JSON.parse(p.slice(p.indexOf("{")) + "}");
       if (o.trading_symbol && o.isin) map.set(o.trading_symbol, o.isin);
     }
   }
   if (map.size < 500) throw new Error(`Upstox share list has only ${map.size} shares`);
+  fnoFromUpstox = [...fno].sort();
   return map;
 }
 async function nseIsins() {

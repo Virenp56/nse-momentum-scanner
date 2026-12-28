@@ -7,7 +7,7 @@
 // Previous closes are fetched once a day (prefetchPrevCloses) and saved.
 
 import { getDoc, setDoc } from "./db.js";
-import { getIsinMap, timedFetch } from "./nse.js";
+import { getIsinMap, upstoxFno, timedFetch } from "./nse.js";
 import { pool, freshBars, toFiveMinute } from "./candles.js";
 import { stockFeatures, newsEvents } from "./recommendations.js";
 import { getBrief } from "./brief.js";
@@ -22,11 +22,13 @@ const hhmm = (t) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t %
 // just those are asked again when their last minute is missing.
 const nearBand = (prev) => (s, bars) => { const p = ((bars.at(-1).c - prev[s]) / prev[s]) * 100; return p <= -2 && p >= -12; };
 
-// F&O stock list (NSE fo_mktlots.csv), refreshed daily, last copy kept.
+// F&O stock list, refreshed daily: NSE's fo_mktlots.csv, or Upstox's share list
+// when NSE refuses (as on Render), or the last saved copy.
 export async function fnoUniverse() {
   const day = istDate();
   const saved = await getDoc("fnolist").catch(() => null);
-  if (saved?.day === day && saved.symbols?.length) return saved.symbols;
+  const clean = (list) => list.filter((s) => s && s.toUpperCase() !== "SYMBOL"); // older copies hold the header
+  if (saved?.day === day && saved.symbols?.length) return clean(saved.symbols);
   try {
     const res = await timedFetch("https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv", { headers: { "User-Agent": "Mozilla/5.0" } }, 15000);
     if (!res.ok) throw new Error(`fo_mktlots.csv HTTP ${res.status}`);
@@ -37,7 +39,12 @@ export async function fnoUniverse() {
     await setDoc("fnolist", { day, symbols }).catch(() => {});
     return symbols;
   } catch (e) {
-    if (saved?.symbols?.length) return saved.symbols;
+    const up = await upstoxFno().catch(() => []);
+    if (up.length >= 100) {
+      await setDoc("fnolist", { day, symbols: up }).catch(() => {});
+      return up;
+    }
+    if (saved?.symbols?.length) return clean(saved.symbols);
     throw e;
   }
 }
@@ -96,17 +103,21 @@ export async function savePreviewMoves(date, features) {
   const w = await getDoc("watch");
   await setDoc("watch", { date, first: w?.date === date ? w.first : {}, preview: Object.fromEntries([...features].map(([s, f]) => [s, Number(f.pChange.toFixed(2))])) });
 }
-// Stocks worth asking now, or null (= ask all) when neither the first pass nor
-// the preview covers 90% of the stocks. One without a price is always asked.
+// Stocks worth asking now: all except those known not to be falling. One without
+// a price so far is always asked, so an incomplete first pass only makes the
+// list longer. Biggest fallers first, in case Upstox refuses and time runs out.
+// null (= ask all) when there was no first pass and no preview today.
 export async function watchList(date) {
   const w = await getDoc("watch").catch(() => null);
   if (w?.date !== date) return null;
   const symbols = await fnoUniverse();
   const brief = await getBrief().catch(() => null);
   const results = newsEvents(brief && { ...brief, date, lastSession: await previousSession(date) })?.results || new Set();
-  const covers = (m) => m && Object.keys(m).length >= symbols.length * 0.9;
-  if (!covers(w.first)) return covers(w.preview) ? symbols.filter((s) => results.has(s) || near(w.preview[s], WATCH.preview)) : null;
-  return symbols.filter((s) => results.has(s) || (near(w.first[s], WATCH.first) && (!w.preview || near(w.preview[s], WATCH.preview))));
+  const first = w.first || {}, preview = w.preview || {};
+  if (!Object.keys(first).length && !Object.keys(preview).length) return null;
+  const move = (s) => (results.has(s) ? -99 : preview[s] ?? first[s] ?? -0.75); // unknown: after the real fallers
+  return symbols.filter((s) => results.has(s) || (near(first[s], WATCH.first) && near(preview[s], WATCH.preview)))
+    .sort((a, b) => move(a) - move(b));
 }
 
 // Losers list at `time` on `date` from Upstox. only: the watch list, or null
@@ -146,7 +157,7 @@ export async function upstoxLosers(date, time, { only = null } = {}) {
 // ending at uptoMin to be published. Returns { losers, features, loaded }.
 export async function oneMinuteLosers(symbols, date, uptoMin) {
   const prev = await prefetchPrevCloses(date);
-  const { bars: all, stale, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: nearBand(prev), maxWaitMs: 14000, pauseMs: 4000, deadline: Date.now() + 40000 }); // keep the preview before the 09:29 entry
+  const { bars: all, stale, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: nearBand(prev), maxWaitMs: 14000, pauseMs: 4000, deadline: Date.now() + 28000 }); // keep the preview before the 09:29 entry
   const rows = [...all].map(([s, bars]) => {
     const ltp = bars.at(-1).c;
     let pv = 0, vol = 0;

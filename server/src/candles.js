@@ -13,33 +13,43 @@ import { fetch1mForDate } from "./nse.js";
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const istNow = () => new Date(Date.now() + 19800000);
 
-// Run fn over items, `limit` at a time; a failed item gives null.
-// `deadline` (ms since 1970): stop asking then and return what there is. On
-// 2026-12-24 Upstox refused with "retry after 7 minutes" and, without a
-// deadline, the 09:30 scan kept waiting stock by stock until it was cut off.
-export async function pool(items, limit, fn, { deadline = Infinity, stats = {} } = {}) {
+// Run fn over items, `limit` at a time, in the given order; a failed item gives
+// null. Never runs past `deadline` (ms since 1970).
+// Upstox refuses with HTTP 429 and "retry after 10 minutes", but on Render
+// (address shared with others) most requests right after a refusal still get
+// through: on 2026-12-28 giving up at the first one left the 09:28 preview
+// without any price, while 09:30 loaded all 218 stocks despite 11 refusals. So
+// a refused item goes to the back of the queue, everything pauses briefly
+// (0.25 s, up to 5 s while refusals continue) and at most 3 run at a time.
+export async function pool(items, limit, fn, { deadline = Infinity, stats = {}, maxTries = 6 } = {}) {
   const out = new Array(items.length).fill(null);
-  let next = 0, closedUntil = 0; // no request before this time (Upstox said so)
-  const waitTo = async (t) => { if (t >= deadline) return false; if (t > Date.now()) await sleep(t - Date.now()); return true; };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      // Upstox limits requests per time window (429): back off 2, 4, 8, 15 s
-      const waits = [2000, 4000, 8000, 15000];
-      for (let attempt = 0; attempt <= waits.length; attempt++) {
-        if (Date.now() >= deadline || !(await waitTo(closedUntil))) return;
-        try { out[i] = await fn(items[i]); break; } catch (e) {
-          if (/429/.test(e.message)) {
-            stats.refused = (stats.refused || 0) + 1;
-            stats.retryAfterMs = Math.max(stats.retryAfterMs || 0, e.retryAfterMs || 0);
-            if (e.retryAfterMs) closedUntil = Math.max(closedUntil, Date.now() + e.retryAfterMs);
-          }
-          if (attempt === waits.length || !/429|timed out|timeout|aborted|fetch failed/i.test(e.message)) break;
-          if (!(await waitTo(Date.now() + waits[attempt]))) return;
+  const queue = items.map((_, i) => ({ i, tries: 0 }));
+  let running = 0, pausedUntil = 0, inRow = 0, slow = false;
+  const worker = async (nr) => {
+    while (queue.length || running) {
+      const now = Date.now();
+      if (now >= deadline || (slow && nr >= 3)) return;
+      if (!queue.length || now < pausedUntil) { await sleep(Math.max(20, Math.min(pausedUntil - now, deadline - now, 100))); continue; }
+      const job = queue.shift();
+      running++;
+      try {
+        out[job.i] = await fn(items[job.i]);
+        inRow = 0;
+      } catch (e) {
+        const refused = /429/.test(e.message);
+        if (refused) {
+          slow = true;
+          stats.refused = (stats.refused || 0) + 1;
+          stats.retryAfterMs = Math.max(stats.retryAfterMs || 0, e.retryAfterMs || 0);
+          if (Date.now() >= pausedUntil) pausedUntil = Date.now() + Math.min(250 * 2 ** inRow++, 5000);
         }
+        if (++job.tries < maxTries && (refused || /timed out|timeout|aborted|fetch failed/i.test(e.message))) queue.push(job);
+      } finally {
+        running--;
       }
     }
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, (_, nr) => worker(nr)));
   return out;
 }
 
