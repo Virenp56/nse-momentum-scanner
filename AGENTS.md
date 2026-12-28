@@ -64,6 +64,7 @@ cron-job.org: pings the API so the free server stays awake
 | `server/src/holidays.js` | Is the market open today |
 | `server/src/outcomes.js` | Live record: replays each day after the close |
 | `server/src/db.js`, `storage.js`, `jobs.js` | Key-value storage, day records, job log |
+| `server/src/push.js`, `client/public/sw.js`, `client/src/Alerts.jsx` | Phone alerts (Web Push): 09:28 pick and 09:30 check, once each. Switched on per device on the More page. Keys and device addresses are in the database (`pushkeys`, `pushsubs`): never print them |
 | `server/scripts/` | News job for the laptop and its setup |
 | `server/backtest/` | Research scripts. Never used by the live app |
 | `client/src/Today.jsx` | 09:28 and 09:30 cards |
@@ -214,4 +215,5 @@ downloads it again, which can take hours. Judge every idea on **both halves**
 | News is old | `server/data/send-news.log`, then the "news" job in `/api/jobs` |
 | News job says HTTP 401 | `CRON_SECRET` differs between the laptop and Render |
 | Server slow to answer | The free server was asleep: wait about a minute, check cron-job.org |
+| No phone alert | "alert" lines in `/api/jobs`; send a test from the More page; phone battery saving or blocked notifications |
 | Market closed message | Weekend or NSE holiday |

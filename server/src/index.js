@@ -20,6 +20,7 @@ import { buildBrief, getBrief, scanNews, flagsFor, istToday } from "./brief.js";
 import { logJob, getJobs, logServerStart, serverStartedAt, logNote } from "./jobs.js";
 import { marketStatus, refreshHolidays } from "./holidays.js";
 import { importNews } from "./pcNews.js";
+import { publicKey, subscribe, unsubscribe, sendTest, likelyAlert, checkAlert, alertOnce } from "./push.js";
 
 // Exchange holidays: every morning job asks this first. Returns the reason
 // when the market is closed today (and notes it on the day once), else null.
@@ -168,8 +169,11 @@ function loggedScan(forcedTime, trigger) {
   }).finally(() => {
     if (retry) slotInFlight.delete(time);
     Object.assign(scanState, { running: false, waitingUntil: null });
+    if (retry) alertCheck(time);
   });
 }
+// Phone alert after the 09:30 scan (also when it failed); not waited for.
+const alertCheck = (time) => getToday().then((day) => alertOnce(time, istToday(), checkAlert(day, time))).catch(() => {});
 const slotInFlight = new Set(); // slot scans running or waiting between retries
 
 async function runScanNow(forcedTime) {
@@ -373,7 +377,8 @@ async function runLikely(time = "09:30") {
 }
 cron.schedule("28 9 * * 1-5", async () => {
   if (scanning || (await closedToday())) return;
-  logJob("likely 09:30", "schedule", () => withTimeout(runLikely("09:30"), 75000, "likely pick")).catch((e) => console.error("[likely]", e.message));
+  logJob("likely 09:30", "schedule", () => withTimeout(runLikely("09:30"), 75000, "likely pick")).catch((e) => console.error("[likely]", e.message))
+    .then(async () => alertOnce("09:28", istToday(), likelyAlert(await getToday(), indiaTime()))).catch(() => {});
 }, { timezone: "Asia/Kolkata" });
 app.post("/api/likely", async (_, res, next) => {
   try { res.json({ result: await logJob("likely 09:30", "manual", () => runLikely("09:30")) }); } catch (e) { next(e); }
@@ -430,6 +435,20 @@ for (const time of scanTimes) {
     );
   }
 }
+
+// 09:32: tell the phone when a stock was sold at 09:29 and the check is still not there
+cron.schedule("0 32 9 * * 1-5", async () => {
+  const day = await getToday().catch(() => null);
+  if (day && !day.closed && !day.scans?.some((s) => s.time === "09:30")) alertCheck("09:30");
+}, { timezone: "Asia/Kolkata" });
+
+const pushRoute = (fn) => async (req, res) => {
+  try { res.json({ ok: true, ...(await fn(req)) }); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : "alerts are not available now" }); }
+};
+app.get("/api/push/key", pushRoute(async () => ({ key: await publicKey() })));
+app.post("/api/push/subscribe", pushRoute((req) => subscribe(req.body)));
+app.post("/api/push/unsubscribe", pushRoute((req) => unsubscribe(req.body?.endpoint)));
+app.post("/api/push/test", pushRoute((req) => sendTest(req.body?.endpoint)));
 
 app.get("/api/health", (_, res) => res.json({ ok: true, storage: storageKind(), startedAt: serverStartedAt }));
 logServerStart().catch(() => {});
@@ -606,7 +625,7 @@ const scanJob = (time) => async () => {
   if (closed) return `skipped: ${closed}`;
   const day = await getToday();
   if (day.scans?.some((s) => s.time === time)) return `skipped: ${time} scan already done today`;
-  const after = await runScanWithRetry(time);
+  const after = await runScanWithRetry(time).finally(() => alertCheck(time));
   const ps = after.scans.find((x) => x.time === time)?.recommendations?.topPicks || [];
   return `${time} scan done: ${ps.length ? `pick ${ps.map((p) => `${p.symbol} @ ${p.entry}`).join(", ")}` : "no pick"}`;
 };

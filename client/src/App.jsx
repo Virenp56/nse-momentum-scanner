@@ -5,6 +5,7 @@ import { Empty, Recommendation } from './components';
 import { Monthly } from './Monthly';
 import { Brief } from './Brief';
 import { Today } from './Today';
+import { Alerts, renewAlerts } from './Alerts';
 import { LiveRecord, OutcomeLine, RoutineResult } from './Outcome';
 
 // Keep in sync with server/src/strategyConfig.js
@@ -230,6 +231,7 @@ export default function App() {
         <History />
       ) : (
         <>
+          <Alerts />
           <Settings
             busy={busy || !!serverScan?.running}
             manualScan={manualScan}
@@ -292,6 +294,8 @@ function StrategyGuide() {
 
 // Previous days' picks, kept by the server (MongoDB in production)
 // Recent scheduled / manual job runs from the server (scans, brief, monthly)
+renewAlerts();
+
 function JobLog() {
   const [jobs, setJobs] = useState(null);
   const [error, setError] = useState('');
