@@ -6,6 +6,7 @@
 //   - the 09:30 scan has another stock or none: buy back at 09:31 (or one
 //     minute after the scan finished, if it was late)
 //   - otherwise stop 1% above the fill, exit 15:15
+//   - no usable 09:28 answer: the app said to sell the 09:30 pick at about 09:31
 //   - costs ~0.1% per trade (COST_PCT), the backtest's assumption
 // Saved on the day as day.routine; also with a 0.5% target (quickNetPct),
 // which is how the user usually closes. Days before the 09:28 pick existed
@@ -32,25 +33,29 @@ const istMinuteOf = (iso) => { const d = new Date(new Date(iso).getTime() + 1980
 const round2 = (v) => Math.round(v * 100) / 100;
 
 // What the app told the user that morning:
-//   { symbol, bailAt } bailAt = minute to buy back, null = hold
+//   { symbol, from, bailAt } from = minute of the sale, bailAt = minute to buy back, null = hold
 //   { none: reason }   no trade
-//   null               no usable 09:28 pick saved (older days, server asleep)
+//   null               nothing usable saved (older days, server asleep, too late)
 export function planOf(day) {
   const lk = day?.likely;
-  if (!lk || lk.for !== SLOT || lk.at < "09:27" || lk.at >= SLOT) return null;
-  if (lk.coverage?.total && lk.coverage.loaded < lk.coverage.total * 0.8) return null; // the app said: wait for 09:30
+  const scan = (day?.scans || []).find((s) => s.time === SLOT);
+  if (!lk || lk.for !== SLOT || lk.at < "09:27" || lk.at >= SLOT || (lk.coverage?.total && lk.coverage.loaded < lk.coverage.total * 0.8)) {
+    if (!scan || !(day.date >= "2026-12-18")) return null; // before that date: another routine
+    const p = scan.recommendations?.topPicks?.[0];
+    if (!p) return { none: "no stock at 09:30" };
+    return p.lateMins >= 2 ? null : { symbol: p.symbol, now: p.symbol, from: Math.max(toMin("09:31"), istMinuteOf(scan.timestamp) + 1), bailAt: null };
+  }
   const sold = lk.candidates?.[0]?.symbol;
   if (!sold) return { none: lk.lowTraded ? `${lk.lowTraded.symbol} had only ₹${lk.lowTraded.crore} Cr traded` : "no stock at 09:28" };
-  const scan = (day.scans || []).find((s) => s.time === SLOT);
   if (!scan) return null; // the 09:30 scan never ran: no instruction to replay
   const now = scan.recommendations?.topPicks?.[0]?.symbol || null;
-  return { symbol: sold, now, bailAt: now === sold ? null : Math.max(toMin("09:31"), istMinuteOf(scan.timestamp) + 1) };
+  return { symbol: sold, now, from: toMin("09:29"), bailAt: now === sold ? null : Math.max(toMin("09:31"), istMinuteOf(scan.timestamp) + 1) };
 }
 
 // bars: 1-minute [{ t, o, h, l, c }]. Same rules as trade() in the backtest.
 // Returns null while the day's candles are incomplete.
 export function replayRoutine(bars, plan, { slPct = STRATEGY.slPct, squareOff = STRATEGY.squareOff } = {}) {
-  const sq = toMin(squareOff), i0 = bars.findIndex((b) => b.t >= toMin("09:29"));
+  const sq = toMin(squareOff), i0 = bars.findIndex((b) => b.t >= (plan.from ?? toMin("09:29")));
   if (i0 < 0 || !bars.some((b) => b.t >= sq - 1)) return null;
   const e = bars[i0].o, stop = e * (1 + slPct / 100);
   const run = (targetPct) => {

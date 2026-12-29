@@ -75,8 +75,8 @@ cron-job.org: pings the API so the free server stays awake
 ### Schedules (in `index.js`, Asia/Kolkata, weekdays, skipped on NSE holidays where it matters)
 
 08:30 monthly screener (first weekday of the month) · 08:45 holiday list ·
-08:50 previous closes · 09:10 brief · 09:20 first pass over all F&O stocks
-(Upstox) · 09:24 NSE check (again 09:27 if refused) ·
+08:50 previous closes · 09:10 brief · 09:16 to 09:17:45 first pass over all F&O
+stocks (Upstox) · 09:24 NSE check (again 09:27 if refused) ·
 09:28 likely pick · 09:30 scan · 09:33 and 09:37 catch-up if the scan is missing ·
 15:20 results.
 
@@ -147,9 +147,12 @@ Hosting from zero (Render, Atlas, cron-job.org): see `DEPLOY.md`.
 - If an exchange refuses the server, do not disguise it. Use the backup source.
 - Upstox limits requests: about 4 per second, 1 month of 5-minute candles per call.
   It also refuses (HTTP 429, "retry after" up to 7 minutes) after a few hundred
-  in a short time. So only the 09:20 pass asks for all ~219 stocks; 09:28 and
+  in a short time. So only the 09:16 pass asks for all ~219 stocks; 09:28 and
   09:30 ask only for those already falling (`watchList` in `upstoxScan.js`).
   Give every group of Upstox calls a `deadline`.
+  **After a large group of requests the server is blocked for about 10 minutes**
+  (24, 28 and 29 Dec 2026). The first pass must therefore end by 09:17:45 and
+  nothing else may ask Upstox before 09:28.
   On Render most requests right after a refusal still work: slow down and keep
   trying until the deadline (`pool` in `candles.js`), do not give up at the first
   one (that left 28 Dec 2026 without a 09:28 answer). A laptop behaves differently.

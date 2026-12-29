@@ -38,11 +38,8 @@ export async function morningAlert(closed) {
 
 // The trade the app told the user to make: { symbol, from } (minute of the sale), or null.
 export function tradeOf(day) {
-  const plan = planOf(day), scan = day?.scans?.find((s) => s.time === "09:30");
-  if (!scan || plan?.none || (plan && plan.bailAt != null)) return null; // no check yet, no trade, or bought back
-  if (plan) return { symbol: plan.symbol, from: 9 * 60 + 29 };
-  const p = scan.recommendations?.topPicks?.[0]; // no usable 09:28 answer: the 09:30 pick
-  return p && !(p.lateMins >= 2) ? { symbol: p.symbol, from: Math.max(9 * 60 + 31, istMinute(scan.timestamp) + 1) } : null;
+  const plan = day?.scans?.some((s) => s.time === "09:30") ? planOf(day) : null;
+  return !plan || plan.none || plan.bailAt != null ? null : { symbol: plan.symbol, from: plan.from }; // null: no check yet, no trade, or bought back
 }
 
 // Alerts due by now, oldest first. bars: 1-minute candles so far.

@@ -2007,6 +2007,8 @@ footer {
 .job-list li.failed b { color: var(--loss, #d33); }
 
 /* live track record */
+.routine-row { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+@media (max-width: 640px) { .routine-row > span:not(:nth-child(2)) { flex-basis: 100%; } }
 .outcome { font-size: 13px; }
 .mini-row .outcome { flex-basis: 100%; }
 .outcome-banner { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(128, 128, 128, 0.12); font-size: 13px; }

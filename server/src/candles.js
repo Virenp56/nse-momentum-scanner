@@ -21,15 +21,18 @@ const istNow = () => new Date(Date.now() + 19800000);
 // without any price, while 09:30 loaded all 218 stocks despite 11 refusals. So
 // a refused item goes to the back of the queue, everything pauses briefly
 // (0.25 s, up to 5 s while refusals continue) and at most 3 run at a time.
-export async function pool(items, limit, fn, { deadline = Infinity, stats = {}, maxTries = 6 } = {}) {
+// gapMs: at least this long between two requests (a slower, steadier pace).
+export async function pool(items, limit, fn, { deadline = Infinity, stats = {}, maxTries = 6, gapMs = 0 } = {}) {
   const out = new Array(items.length).fill(null);
   const queue = items.map((_, i) => ({ i, tries: 0 }));
-  let running = 0, pausedUntil = 0, inRow = 0, slow = false;
+  let running = 0, nextAt = 0, pausedUntil = 0, inRow = 0, slow = false;
   const worker = async (nr) => {
     while (queue.length || running) {
       const now = Date.now();
       if (now >= deadline || (slow && nr >= 3)) return;
       if (!queue.length || now < pausedUntil) { await sleep(Math.max(20, Math.min(pausedUntil - now, deadline - now, 100))); continue; }
+      if (now < nextAt) { await sleep(Math.min(nextAt - now, 100)); continue; }
+      nextAt = now + gapMs;
       const job = queue.shift();
       running++;
       try {
@@ -41,6 +44,8 @@ export async function pool(items, limit, fn, { deadline = Infinity, stats = {}, 
           slow = true;
           stats.refused = (stats.refused || 0) + 1;
           stats.retryAfterMs = Math.max(stats.retryAfterMs || 0, e.retryAfterMs || 0);
+          stats.firstAt ||= Date.now();
+          stats.blockedUntil = Math.max(stats.blockedUntil || 0, Date.now() + (e.retryAfterMs || 0));
           if (Date.now() >= pausedUntil) pausedUntil = Date.now() + Math.min(250 * 2 ** inRow++, 5000);
         }
         if (++job.tries < maxTries && (refused || /timed out|timeout|aborted|fetch failed/i.test(e.message))) queue.push(job);
@@ -60,7 +65,7 @@ export async function pool(items, limit, fn, { deadline = Infinity, stats = {}, 
 // stocks that could still affect the pick. Symbols without data are retried
 // once. Never runs past `deadline` (60 s unless told otherwise). Returns
 // { bars: Map, stale: [symbols still missing the last minute], stats }.
-export async function freshBars(symbols, date, uptoMin, { matters = () => true, limit = 8, maxWaitMs = 33000, pauseMs = 6000, fetchBars = fetch1mForDate, deadline = Date.now() + 60000 } = {}) {
+export async function freshBars(symbols, date, uptoMin, { matters = () => true, limit = 8, maxWaitMs = 33000, pauseMs = 6000, fetchBars = fetch1mForDate, deadline = Date.now() + 60000, gapMs = 100 } = {}) {
   const now = istNow();
   const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
   const live = date === now.toISOString().slice(0, 10) && uptoMin <= 15 * 60 + 30 && nowMin - uptoMin < 10;
@@ -69,7 +74,7 @@ export async function freshBars(symbols, date, uptoMin, { matters = () => true, 
   const t0 = Date.now(), stats = { refused: 0, retryAfterMs: 0 };
   let todo = symbols;
   for (let round = 0; ; round++) {
-    const rows = await pool(todo, limit, async (s) => (await fetchBars(s, date)).filter((b) => b.t + 1 <= uptoMin), { deadline, stats });
+    const rows = await pool(todo, limit, async (s) => (await fetchBars(s, date)).filter((b) => b.t + 1 <= uptoMin), { deadline, stats, gapMs });
     todo.forEach((s, i) => {
       const b = rows[i];
       if (b?.length && (!bars.has(s) || b.at(-1).t > bars.get(s).at(-1).t)) bars.set(s, b);
@@ -80,6 +85,13 @@ export async function freshBars(symbols, date, uptoMin, { matters = () => true, 
     await sleep(pauseMs);
   }
   return { bars, stale: symbols.filter(isStale), stats };
+}
+
+// For the job log: ", refused 32x from 09:28:01, Upstox says wait until 09:30:09"
+export function refusedText(stats) {
+  if (!stats?.refused) return "";
+  const hms = (t) => new Date(t + 19800000).toISOString().slice(11, 19);
+  return `, refused ${stats.refused}x from ${hms(stats.firstAt)}${stats.retryAfterMs ? `, Upstox says wait until ${hms(stats.blockedUntil)}` : ""}`;
 }
 
 // 5-minute candles built from 1-minute ones; same as Upstox's own once complete.

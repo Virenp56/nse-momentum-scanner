@@ -165,6 +165,14 @@ function MissingPrices({ list }) {
   );
 }
 
+// The latest check decides: once 09:30 has its prices, gaps at 09:28 no longer
+// matter. A 09:28 check that failed as a whole has its own warning on the card.
+const missingNow = (day, scanTimes) => {
+  const scan = day?.scans?.find((s) => scanTimes.includes(s.time)), c = day?.likely?.coverage;
+  if (scan) return scan.missing;
+  return c && c.loaded < c.total * 0.8 ? null : day?.likely?.missing;
+};
+
 // The 09:30 card. `sold` = the 09:28 pick was this stock (hold it); without a
 // usable 09:28 pick (server asleep, prices missing) it is sold at about 09:31.
 // Tested: backtest/avoid_losers_test.js (09:29) and its LATE=1 mode (09:31).
@@ -350,7 +358,7 @@ export function Today({ day, recommendations, time, scanTimes, onOpenBrief, guid
       </div>
 
       <ScanProgress scan={serverScan} />
-      <MissingPrices list={!day?.scans?.length && day?.likely?.coverage?.loaded < day?.likely?.coverage?.total * 0.8 ? null : day?.scans?.find((s) => scanTimes.includes(s.time) && s.missing?.length)?.missing || day?.likely?.missing} />
+      <MissingPrices list={missingNow(day, scanTimes)} />
 
       {scanTimes.map((t) => {
         if (day?.closed) return (

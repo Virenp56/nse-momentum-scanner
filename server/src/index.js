@@ -4,6 +4,7 @@ import express from "express";
 import cors from "cors";
 import cron from "node-cron";
 import { fetchGainers, fetchLosers, withBrowserJob, prewarmNse, resetBrowser, fetch1mForDate, isinSource } from "./nse.js";
+import { refusedText } from "./candles.js";
 import { upstoxLosers, prefetchPrevCloses, oneMinuteLosers, fnoUniverse, firstPass, savePreviewMoves, watchList } from "./upstoxScan.js";
 import { getToday, saveToday, clearToday, getDay, getHistory } from "./storage.js";
 import { storageKind } from "./db.js";
@@ -207,7 +208,7 @@ async function runScanNow(forcedTime) {
       const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
       const only = PICK_TIMES.includes(time) ? await watchList(date) : null;
       const u = await upstoxLosers(date, time, { only });
-      const refused = u.refused ? `, refused ${u.refused}x${u.retryAfterMs ? `, wait ${Math.round(u.retryAfterMs / 1000)}s` : ""}` : "";
+      const refused = refusedText(u.stats);
       if (only ? u.asked - u.loaded > Math.max(2, u.asked * 0.1) : u.loaded < 100) throw new Error(`NSE blocked; Upstox loaded only ${u.loaded}/${u.asked} stocks${refused}`);
       losers = u.losers;
       gainers = { FOSec: { data: [] } };
@@ -313,15 +314,16 @@ cron.schedule("50 8 * * 1-5", () => logJob("prev closes", "schedule", async () =
   return `${Object.keys(c).length} F&O previous closes saved (share IDs: ${isinSource()})${noPrice(none)}`;
 }).catch((e) => console.error("[prev closes]", e.message)), { timezone: "Asia/Kolkata" });
 
-// First pass over all F&O stocks (Upstox), 09:20, so that 09:28 and 09:30 need
-// only the falling ones. May wait until 09:27 if Upstox refuses.
-cron.schedule("5 20 9 * * 1-5", async () => {
+// First pass over all F&O stocks (Upstox), 09:16:05 to 09:17:45, so that 09:28
+// and 09:30 need only the falling ones. It must end 10 minutes before 09:28:
+// see WATCH in upstoxScan.js.
+cron.schedule("5 16 9 * * 1-5", async () => {
   if (await closedToday()) return;
   logJob("first pass", "schedule", async () => {
     const date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
-    const r = await firstPass(date, 9 * 60 + 20, Date.parse(`${date}T09:27:00+05:30`));
-    if (r.loaded < r.total * 0.8) alertNow("prices", "Prices are loading slowly", `Only ${r.loaded} of ${r.total} stocks at 9:20. The app tries again at 9:28.`);
-    return `${r.loaded}/${r.total} F&O stocks, ${r.near} falling${r.refused ? `, refused ${r.refused}x` : ""}${noPrice(r.missing)}`;
+    const r = await firstPass(date, 9 * 60 + 17, Date.parse(`${date}T09:17:45+05:30`));
+    if (r.loaded < r.total * 0.8) alertNow("prices", "Prices are loading slowly", `Only ${r.loaded} of ${r.total} stocks at 9:17. The app tries again at 9:28.`);
+    return `${r.loaded}/${r.total} F&O stocks, ${r.near} falling${refusedText(r.stats)}${noPrice(r.missing)}`;
   }).catch((e) => console.error("[first pass]", e.message));
 }, { timezone: "Asia/Kolkata" });
 
@@ -345,7 +347,7 @@ async function runLikely(time = "09:30") {
     const list = (l?.FOSec?.data || []).map((x) => x.symbol).filter(Boolean);
     if (list.length) symbols = list;
   }
-  let skipped = 0; // stocks left out because they were not falling at 09:20
+  let skipped = 0; // stocks left out because they were not falling at 09:17
   if (!symbols) {
     const all = await fnoUniverse(), only = await watchList(date);
     symbols = only || all;
@@ -375,7 +377,7 @@ async function runLikely(time = "09:30") {
   await saveToday(day);
   likelyAt = new Date().toISOString();
   const c = day.likely.candidates;
-  const behind = (source === "upstox" ? ` [Upstox: ${u.loaded}/${symbols.length} stocks${u.refused ? `, refused ${u.refused}x` : ""}]` : "") + (u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "") + noPrice(u.missing);
+  const behind = (source === "upstox" ? ` [Upstox: ${u.loaded}/${symbols.length} stocks${refusedText(u.stats)}]` : "") + (u.stale.length ? ` (last minute missing for ${u.stale.join(", ")})` : "") + noPrice(u.missing);
   if (coverage.loaded < coverage.total * 0.8) return Promise.reject(new Error(`PRICES NOT LOADED: ${u.loaded} of ${symbols.length} asked${behind}`));
   return c.length ? `likely ${c.map((x) => `${x.symbol} ${x.changePct}%`).join(", ")}${behind}` : `no likely pick: ${recs.note || "-"}`;
 }

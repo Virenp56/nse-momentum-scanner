@@ -6,14 +6,15 @@
 // for the 09:30 scan? For every day of 4 years: are both picks still the same?
 // "+R": stocks with results today / last session are always asked.
 // Same data and pick rules as avoid_losers_test.js.
-// Usage: YEAR=0..3 OUT=file.json node --max-old-space-size=3000 backtest/watchlist_test.js
+// AT = time of the first pass (default 09:20; 09:16 = only the 09:15 candle).
+// Usage: AT=09:17 YEAR=0..3 OUT=file.json node --max-old-space-size=3000 backtest/watchlist_test.js
 //        then: node backtest/watchlist_test.js y0.json y1.json y2.json y3.json
 import fs from "fs";
 import path from "path";
 import { loadData, toMin, CACHE_DIR } from "./lib.js";
 import { boardMeetingsIn, corporateActionsIn } from "./newsdata.js";
 
-const COMBOS = [0, 0.5, 1, 1.5, 2].flatMap((a) => [0, 1, 1.5, 2].filter((b) => b >= a || !b).flatMap((b) => [false, true].map((r) => ({ a, b, r, k: `${a}/${b}${r ? "+R" : ""}` }))));
+const COMBOS = [0, 0.01, 0.25, 0.5, 1].flatMap((a) => [0, 1, 1.5, 2].filter((b) => b >= a || !b).flatMap((b) => [false, true].map((r) => ({ a, b, r, k: `${a}/${b}${r ? "+R" : ""}` }))));
 if (process.argv.length > 2) {
   const D = process.argv.slice(2).flatMap((f) => JSON.parse(fs.readFileSync(f, "utf8"))), med = (v, p) => [...v].sort((x, y) => x - y)[Math.floor(p * (v.length - 1))];
   console.log(`${D.length} days; 09:28 pick on ${D.filter((d) => d.f28).length}, 09:30 pick on ${D.filter((d) => d.f30).length}`);
@@ -23,6 +24,7 @@ if (process.argv.length > 2) {
   }));
   process.exit(0);
 }
+const AT = process.env.AT || "09:20";
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const y = Number(process.env.YEAR || 0), end = new Date("2026-12-17T00:00:00Z"); // the cached snapshot
 end.setUTCDate(end.getUTCDate() - 365 * (3 - y) - (y < 3 ? 1 : 0));
@@ -42,7 +44,7 @@ for (const ym of [...new Set(tradingDays.map((d) => d.slice(0, 7)))]) {
     for (const s of usable) {
       const prev = data.get(s).daily.get(pd), m = (mm.get(s)[date] || []).filter((b) => b[0] < toMin("09:28")), bars = (data.get(s).bars.get(date) || []).filter((b) => b.t + 5 <= toMin("09:30"));
       if (!prev || (!bars.length && !m.length)) continue;
-      const at20 = m.filter((b) => b[0] < toMin("09:20")).at(-1), c = bars.at(-1)?.c, ch = (v) => (v ? (v / prev - 1) * 100 : null);
+      const at20 = m.filter((b) => b[0] < toMin(AT)).at(-1), c = bars.at(-1)?.c, ch = (v) => (v ? (v / prev - 1) * 100 : null);
       rows.push({ s, p20: ch(at20?.[4]), p28: ch(m.at(-1)?.[4]), t28: m.length ? (m.reduce((a, b) => a + b[5], 0) * m.at(-1)[4]) / 1e7 : 0, p30: ch(c), t30: c ? (bars.reduce((a, b) => a + b.v, 0) * c) / 1e7 : 0 });
     }
     const pick = (list, p, t) => {

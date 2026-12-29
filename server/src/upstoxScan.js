@@ -82,21 +82,25 @@ export async function prefetchPrevCloses(date = istDate(), { deadline = Date.now
 // ---- Watch list: fewer requests at 09:28 and 09:30 ------------------------------
 // Upstox refuses an address that asks too much (2026-12-24: all ~219 stocks at
 // 09:28 and again at 09:30; the answer came at 09:38). So every stock is asked
-// once, early (firstPass, 09:20), when there is time to wait if refused; the
+// once, early (firstPass, 09:16), at a slow pace; the
 // 09:28 preview asks only stocks down WATCH.first % by then, and the 09:30 scan
 // only those down WATCH.preview % at 09:28; stocks with results today or last
-// session are always asked. backtest/watchlist_test.js: on all 986 days of 4
-// years both picks are the same as with every stock (with 1% at 09:20: 6 days
-// differ), typically 41 stocks at 09:28 and 17 at 09:30.
-export const WATCH = { first: 0.5, preview: 1.5 };
+// session are always asked. backtest/watchlist_test.js, 986 days of 4 years: with
+// prices to 09:17 the 09:28 pick is never different, with only the 09:15 candle
+// on 4 days (first stocks of the pass); typically 59 stocks are asked at 09:28.
+// Why so early: after a large group of requests Upstox blocks the server for
+// about 10 minutes (24 Dec 2026: asked at 09:28, blocked to 09:38; 28 and 29 Dec:
+// asked at 09:20, blocked to 09:30, so 09:28 got nothing). A pass that ends by
+// 09:17:45 lets such a block end before 09:28. Ask Upstox nothing in between.
+export const WATCH = { first: 0.25, preview: 1.5 };
 const near = (p, limit) => p == null || p <= -limit;
 
 export async function firstPass(date, uptoMin, deadline) {
   const [symbols, prev] = await Promise.all([fnoUniverse(), prefetchPrevCloses(date, { deadline, all: true })]);
-  const { bars, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: () => false, limit: 4, deadline });
+  const { bars, stats } = await freshBars(symbols.filter((s) => prev[s]), date, uptoMin, { matters: () => false, limit: 4, gapMs: 400, deadline });
   const first = Object.fromEntries([...bars].map(([s, b]) => [s, Number((((b.at(-1).c - prev[s]) / prev[s]) * 100).toFixed(2))]));
   await setDoc("watch", { date, first, preview: null });
-  return { loaded: bars.size, total: symbols.length, missing: symbols.filter((s) => !bars.has(s)), near: Object.values(first).filter((p) => p <= -WATCH.first).length, refused: stats.refused };
+  return { loaded: bars.size, total: symbols.length, missing: symbols.filter((s) => !bars.has(s)), near: Object.values(first).filter((p) => p <= -WATCH.first).length, stats };
 }
 // The 09:28 % changes, for the 09:30 scan
 export async function savePreviewMoves(date, features) {
@@ -147,7 +151,7 @@ export async function upstoxLosers(date, time, { only = null } = {}) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: Math.round((f.turnoverCr * 1e7) / (f.vwap || f.ltp)) }));
-  return { losers: { FOSec: { data: losers } }, features, missing: (only || symbols).filter((s) => !features.has(s)), loaded: feats.length, asked: ask.length, total: symbols.length, stale, refused: stats.refused, retryAfterMs: stats.retryAfterMs, ms: Date.now() - t0 };
+  return { losers: { FOSec: { data: losers } }, features, missing: (only || symbols).filter((s) => !features.has(s)), loaded: feats.length, asked: ask.length, total: symbols.length, stale, stats, ms: Date.now() - t0 };
 }
 
 // Features from 1-MINUTE candles up to `uptoMin` (minutes since midnight IST)
@@ -173,5 +177,5 @@ export async function oneMinuteLosers(symbols, date, uptoMin) {
   const features = new Map(feats.map((f) => [f.symbol, f]));
   const losers = feats.filter((f) => f.pChange < 0).sort((a, b) => a.pChange - b.pChange)
     .map((f) => ({ symbol: f.symbol, pChange: Number(f.pChange.toFixed(2)), lastPrice: f.ltp, totalTradedVolume: 0 }));
-  return { losers: { FOSec: { data: losers } }, features, missing: symbols.filter((s) => !features.has(s)), loaded: feats.length, stale, refused: stats.refused };
+  return { losers: { FOSec: { data: losers } }, features, missing: symbols.filter((s) => !features.has(s)), loaded: feats.length, stale, stats };
 }
