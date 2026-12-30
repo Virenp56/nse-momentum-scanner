@@ -209,7 +209,7 @@ results only.
 **Open, not live:** the same 7-day facts used to choose a SHORT on days without a
 live pick made +69% to +98% in 527 trades (a random short: about 0, 1 in 20 times
 above +50), positive in both halves with four settings, but its worst stretch was
--31% to -41%. It was found by accident while testing buys, so it needs its own test.
+-33% to -41%. It was found by accident while testing buys, so it needs its own test.
 
 Lower risk comes from **smaller size**: in 1 of 20 reshuffled histories the worst
 stretch was -26% of the traded value, which is more than the whole capital at 5x.
