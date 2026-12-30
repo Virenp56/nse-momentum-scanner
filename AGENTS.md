@@ -202,6 +202,10 @@ results only.
 - A 7-day-chart SHORT on days without a live pick (`short_7day_test.js`, learning
   only from earlier days): +85% in 322 trades with today's F&O list, but only +19%
   with the stocks in F&O at the time (-12% in 2026; -16% with the 0.5% target).
+- Only stocks down 3-5% (`fall_range_test.js`): held +70% with a -29% worst stretch,
+  against +121% and -17% now; with the 0.5% target about 0. Upper limits from 3.5%
+  to 7% are no better held; 3-4% with the 0.5% target (+26%) is not supported by
+  its neighbours (3-3.75% +7%, 3-4.25% +8%).
 - Other minimum falls (2.5% to 6%). Results stocks from 2% looked better, but
   only because the trades they replaced happened to lose.
 - Long trades, a second pick, a 13:00 pick (dropped by the owner), other entry
