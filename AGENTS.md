@@ -190,6 +190,12 @@ results only.
 - About 180 skip rules: gap, volume, NIFTY, weekday, India VIX, sector, breadth,
   futures/options positions, FII, delivery, moving averages, 1-year low, expiry.
 - One model combining 65 facts; AI or profit figures judging results news.
+- Chart patterns, support / resistance and indicators (30 Dec 2026,
+  `chart_patterns_test.js`: 503 signs, 320 common enough to judge, on 1,741
+  falling stocks and the live picks). No more worked than luck gives. The only one
+  that beat luck, a broken inverse head and shoulders (avoid), got much weaker when
+  the shape was drawn slightly differently, came about 5 times a year among the
+  picks and did not beat luck there.
 - Other minimum falls (2.5% to 6%). Results stocks from 2% looked better, but
   only because the trades they replaced happened to lose.
 - Long trades, a second pick, a 13:00 pick (dropped by the owner), other entry
