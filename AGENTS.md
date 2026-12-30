@@ -196,12 +196,20 @@ results only.
   that beat luck, a broken inverse head and shoulders (avoid), got much weaker when
   the shape was drawn slightly differently, came about 5 times a year among the
   picks and did not beat luck there.
+- Buying one stock a day chosen from its last 7 days of chart (30 Dec 2026,
+  `long_7day_test.js`): no rule beat luck in both halves, and one model of 50 facts
+  lost 105% (hold) and 127% (0.5% target).
 - Other minimum falls (2.5% to 6%). Results stocks from 2% looked better, but
   only because the trades they replaced happened to lose.
 - Long trades, a second pick, a 13:00 pick (dropped by the owner), other entry
   times, wider or tighter stops, fixed targets, trailing stops.
 - Pausing or halving size after losses. Only "half size while 5% or more below
   the best total" helped a little (not built).
+
+**Open, not live:** the same 7-day facts used to choose a SHORT on days without a
+live pick made +69% to +98% in 527 trades (a random short: about 0, 1 in 20 times
+above +50), positive in both halves with four settings, but its worst stretch was
+-31% to -41%. It was found by accident while testing buys, so it needs its own test.
 
 Lower risk comes from **smaller size**: in 1 of 20 reshuffled histories the worst
 stretch was -26% of the traded value, which is more than the whole capital at 5x.
