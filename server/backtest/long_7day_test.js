@@ -29,11 +29,13 @@ async function collect() {
     return L;
   };
   const ema = (a, n) => { const k = 2 / (n + 1); let e = a[0]; return a.map((v) => (e += k * (v - e))); };
-  const trade = (b, e, side, tgt) => { // side 1 = buy, -1 = short; stop first when both are hit in one candle
-    let last = e;
+  const trade = (b, e, side, tgt, be) => { // side 1 = buy, -1 = short; stop first when both are hit in one candle
+    let last = e, moved = false; // be: once the trade is +be%, the stop moves to the entry price
     for (let i = 0; i < b.length && b[i].t < 915; i++) {
+      if (moved && (side > 0 ? b[i].l <= e : b[i].h >= e)) return -COST_PCT;
       if (side > 0 ? b[i].l <= e * 0.99 : b[i].h >= e * 1.01) return -1 - COST_PCT;
       if (tgt && i && (side > 0 ? b[i].h >= e * (1 + tgt / 100) : b[i].l <= e * (1 - tgt / 100))) return tgt - COST_PCT;
+      if (be && side * pc(side > 0 ? b[i].h : b[i].l, e) >= be) moved = true;
       last = b[i].c;
     }
     return side * pc(last, e) - COST_PCT;
@@ -65,7 +67,7 @@ async function collect() {
       const bin = [px > h7, W.some((q) => touch("h", q.h, 0.4) >= 2 && y.c < q.h && px > q.h), W.some((q) => touch("l", q.l, 0.4) >= 2 && px > q.l && pc(px, q.l) < 0.7), W.some((q, k) => W.some((z, j) => j >= k + 2 && Math.abs(pc(q.l, z.l)) < 0.5 && Math.min(q.l, z.l) <= l7 * 1.003 && pc(Math.max(...W.slice(k, j + 1).map((x) => x.h)), l7) > 3) && px > q.l),
         pc(poleTop, W[0].l) > 6 && Math.min(...rest.map((q) => q.l)) > poleTop - 0.5 * (poleTop - W[0].l) && Math.max(...rest.map((q) => q.h)) <= poleTop * 1.005, li >= 2 && li <= 5 && pc(l7, W[0].h) < -4 && pc(px, l7) > 4, rg[6] === Math.min(...rg), y.h <= W[5].h && y.l >= W[5].l, px > y.h, ml > y.l && px > m[0].o, px > Math.max(...W.map((q) => q.c)), five5.length && five5.at(-1).c > m[0].o, px > Math.max(...ten.map((b) => b.h)), up7 > 3 && pc(px, h7) < -1 && pc(px, h7) > -4 && px > e200, y.c > W[5].c && W[5].c > W[4].c && W[4].c > W[3].c];
       const P = [sell, ...S[i].b.filter((b) => b.t >= 570)];
-      out.push([date, s, num.map((v) => +v.toFixed(3)), bin.map((v) => (v ? 1 : 0)), ...[[1, 0], [1, 0.5], [-1, 0]].map(([sd1, t]) => +trade(P, sell.o, sd1, t).toFixed(3))]);
+      out.push([date, s, num.map((v) => +v.toFixed(3)), bin.map((v) => (v ? 1 : 0)), ...[[1, 0], [1, 0.5], [-1, 0], [-1, 0.5], [-1, 0, 0.75]].map(([sd1, t, be]) => +trade(P, sell.o, sd1, t, be).toFixed(3)), P[1] ? +trade(P.slice(1), P[1].o, -1, 0).toFixed(3) : 0]); // last: short sold at 09:30
     }
   }
   fs.writeFileSync(process.env.OUT, JSON.stringify(out));
