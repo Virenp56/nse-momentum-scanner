@@ -196,6 +196,12 @@ results only.
   that beat luck, a broken inverse head and shoulders (avoid), got much weaker when
   the shape was drawn slightly differently, came about 5 times a year among the
   picks and did not beat luck there.
+- Five factors from an institutional list (30 Dec 2026, `five_factors_data.js`):
+  similar stocks (pairs), RBI / Budget / US Fed days, index changes, max pain and
+  option dealers' gamma. 50 signs; none beat luck on the live picks. RBI and Fed days
+  were too rare to judge. The best sign, falling much more than similar stocks, gave
+  +119% against +111% for the plain biggest faller, but a worst stretch of -33%
+  against -25% (F&O list of the time, `five_factors_check.js`): not added.
 - Buying one stock a day chosen from its last 7 days of chart (30 Dec 2026,
   `long_7day_test.js`): no rule beat luck in both halves, and one model of 50 facts
   lost 105% (hold) and 127% (0.5% target).
